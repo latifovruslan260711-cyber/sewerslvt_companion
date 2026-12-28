@@ -39,6 +39,7 @@ import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.*;
 
@@ -120,7 +121,8 @@ public class Companion extends PathfinderMob {
             for (EquipmentSlot s : EquipmentSlot.values()) {
                 ItemStack worn = getItemBySlot(s);
                 if (s.isArmor() && !worn.isEmpty()) {
-                    p.getInventory().placeItemBackInInventory(worn.copy());
+                    ItemStack back = worn.copy();
+                    if (!p.getInventory().add(back)) spawnAtLocation((ServerLevel) level(), back);
                     setItemSlot(s, ItemStack.EMPTY);
                 }
             }
@@ -321,7 +323,7 @@ public class Companion extends PathfinderMob {
             clearTarget();
             return;
         }
-        if (getEyePosition().distanceTo(target.getCenter()) > 4.8) {
+        if (getEyePosition().distanceTo(Vec3.atCenterOf(target)) > 4.8) {
             go(target);
             if (++timer > 200) {
                 skipped.add(target);
@@ -330,7 +332,7 @@ public class Companion extends PathfinderMob {
             return;
         }
         getNavigation().stop();
-        getLookControl().setLookAt(target.getCenter());
+        getLookControl().setLookAt(Vec3.atCenterOf(target));
         equip(s -> (s.isCorrectToolForDrops(state) ? 100 : 0) + s.getDestroySpeed(state));
         ItemStack tool = getMainHandItem();
         if (state.requiresCorrectToolForDrops() && !tool.isCorrectToolForDrops(state)) {
@@ -396,11 +398,11 @@ public class Companion extends PathfinderMob {
             plan.poll();
             return;
         }
-        if (getEyePosition().distanceTo(pos.getCenter()) > 5 && ++timer < 100) {
+        if (getEyePosition().distanceTo(Vec3.atCenterOf(pos)) > 5 && ++timer < 100) {
             go(pos);
             return;
         }
-        getLookControl().setLookAt(pos.getCenter());
+        getLookControl().setLookAt(Vec3.atCenterOf(pos));
         if (tickCount % 6 != 0) return;
         for (int i = 0; i < 27; i++) {
             ItemStack s = inv.getItem(i);
