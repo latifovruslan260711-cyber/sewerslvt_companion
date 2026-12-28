@@ -1,0 +1,11 @@
+license="MIT"
+
+[[mods]]
+modId="aicompanion"
+version="3.0.0"
+displayName="sewerslvt companion"
+
+[[dependencies.aicompanion]]
+modId="neoforge"
+type="required"
+versionRange="[26.3,)"
