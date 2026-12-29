@@ -181,6 +181,10 @@ public class Companion extends PathfinderMob {
         if (next != null) start(p, next);
     }
 
+    private void go(Entity e) {
+        if (tickCount % 10 == 0) getNavigation().moveTo(e, 1.2);
+    }
+
     @Override
     protected void customServerAiStep() {
         action = 0;
