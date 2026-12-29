@@ -9,6 +9,7 @@ jobs:
         with: { distribution: temurin, java-version: '21' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.14' }
+      - run: bash tools/voice.sh
       - run: gradle build --stacktrace
       - uses: actions/upload-artifact@v4
         with: { name: sewerslvt_companion, path: build/libs/*.jar }
