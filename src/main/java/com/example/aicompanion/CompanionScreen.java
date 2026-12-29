@@ -9,6 +9,7 @@ import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.inventory.Slot;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -18,14 +19,16 @@ import java.util.List;
 public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
     private static final int CARD = 0xFF261540, HOVER = 0xFF5B3590, ON = 0xFF6F3FB0, ACCENT = 0xFFC77DFF,
             TEXT = 0xFFF3E8FF, DIM = 0xFFA78BC9;
-    private static final String[] TABS = {"Задачи", "Вещи", "Музыка", "О ней"};
+    private static final String[] TABS = {"Задачи", "Крафт", "Вещи", "Музыка", "О ней"};
     private static int tab = 0, category = 0, amount = 16;
     private static String album;
 
     private record Hit(int x, int y, int w, int h, Runnable action) {}
 
     private final List<Hit> hits = new ArrayList<>();
-    private EditBox taskSearch, musicSearch;
+    private EditBox taskSearch, musicSearch, craftSearch;
+    private static int craftAmount = 1;
+    private String notice = "";
     private int scroll;
 
     public CompanionScreen(CompanionMenu menu, Inventory inv, Component title) {
@@ -39,6 +42,7 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
         super.init();
         taskSearch = box(38, "Поиск задачи...");
         musicSearch = box(8, "Поиск песни или альбома...");
+        craftSearch = box(8, "Что скрафтить? Напиши название...");
         show(tab);
     }
 
@@ -52,9 +56,10 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
     private void show(int index) {
         tab = index;
         scroll = 0;
-        menu.showSlots = index == 1;
+        menu.showSlots = index == 2;
         taskSearch.visible = index == 0;
-        musicSearch.visible = index == 2;
+        craftSearch.visible = index == 1;
+        musicSearch.visible = index == 3;
         setFocused(null);
     }
 
@@ -84,7 +89,7 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
         g.drawString(font, "♡ sewerslvt", x + 10, y + 10, ACCENT);
         for (int i = 0; i < TABS.length; i++) {
             int index = i;
-            button(g, x + 6, y + 30 + i * 24, 72, 20, TABS[i], tab == i, mx, my, true, () -> show(index));
+            button(g, x + 6, y + 28 + i * 22, 72, 19, TABS[i], tab == i, mx, my, true, () -> show(index));
         }
         int line = y + 140;
         for (var part : font.split(Component.literal(menu.companion.status()), 72)) {
@@ -92,15 +97,16 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
             line += 10;
         }
         if (tab == 0) tasks(g, x, y, mx, my);
-        else if (tab == 1) items(g, x, y, mx, my);
-        else if (tab == 2) music(g, x, y, mx, my);
+        else if (tab == 1) crafting(g, x, y, mx, my);
+        else if (tab == 2) items(g, x, y, mx, my);
+        else if (tab == 3) music(g, x, y, mx, my);
         else about(g, x, y, mx, my);
     }
 
     private void tasks(GuiGraphics g, int x, int y, int mx, int my) {
         for (int i = 0; i < Task.CATEGORIES.length; i++) {
             int index = i;
-            button(g, x + 90 + i % 4 * 71, y + 6 + i / 4 * 15, 69, 13, Task.CATEGORIES[i], category == i, mx, my, true, () -> {
+            button(g, x + 90 + i % 5 * 57, y + 6 + i / 5 * 15, 55, 13, Task.CATEGORIES[i], category == i, mx, my, true, () -> {
                 category = index;
                 scroll = 0;
                 taskSearch.setValue("");
@@ -142,37 +148,85 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
         }
     }
 
+    private void crafting(GuiGraphics g, int x, int y, int mx, int my) {
+        List<ItemStack> list = ItemSearch.craftable(craftSearch.getValue());
+        int cols = 14, rows = 9;
+        scroll = Math.max(0, Math.min(scroll, (list.size() + cols - 1) / cols - rows));
+        for (int i = scroll * cols; i < Math.min(list.size(), (scroll + rows) * cols); i++) {
+            ItemStack stack = list.get(i);
+            int cx = x + 91 + (i - scroll * cols) % cols * 20, cy = y + 27 + (i - scroll * cols) / cols * 20;
+            boolean over = mx >= cx && my >= cy && mx < cx + 19 && my < cy + 19;
+            Island.round(g, cx, cy, 19, 19, over ? HOVER : CARD);
+            g.renderItem(stack, cx + 1, cy + 1);
+            if (over) setTooltipForNextRenderPass(stack.getHoverName());
+            hits.add(new Hit(cx, cy, 19, 19, () -> {
+                PacketDistributor.sendToServer(new Net.Craft(ItemSearch.id(stack), craftAmount));
+                onClose();
+            }));
+        }
+        g.drawString(font, "Сколько:", x + 90, y + 215, DIM);
+        int[] counts = {1, 4, 16, 64};
+        for (int i = 0; i < counts.length; i++) {
+            int n = counts[i];
+            button(g, x + 140 + i * 30, y + 212, 28, 14, "" + n, craftAmount == n, mx, my, true, () -> craftAmount = n);
+        }
+    }
+
+    @Override
+    public void onFilesDrop(List<java.nio.file.Path> paths) {
+        notice = "Добавлено: " + Music.importFiles(paths, album);
+    }
+
+    private void cover(GuiGraphics g, String name, int x, int y, int size) {
+        var texture = Covers.get(name);
+        if (texture != null) {
+            g.blit(texture, x, y, size, size, 0, 0, 256, 256, 256, 256);
+        } else {
+            int hue = 0xFF000000 | ((name.hashCode() & 0x5F3F7F) + 0x301850);
+            g.fillGradient(x, y, x + size, y + size, hue, 0xFF12081F);
+            g.drawString(font, "♪", x + size / 2 - 2, y + size / 2 - 4, TEXT);
+        }
+    }
+
     private void music(GuiGraphics g, int x, int y, int mx, int my) {
         String query = musicSearch.getValue().toLowerCase();
         List<String> names = new ArrayList<>(List.of(Music.ALBUMS));
-        names.add("Разное");
-        boolean albums = query.isEmpty() && album == null;
-        List<Music.Track> found = Music.tracks.stream().filter(t -> query.isEmpty() ? t.album().equals(album)
-                : (t.title() + " " + t.album()).toLowerCase().contains(query)).toList();
-        int size = albums ? names.size() : found.size();
-        int rows = 9;
-        scroll = Math.max(0, Math.min(scroll, size - rows));
-        if (!albums) button(g, x + 90, y + 26, 282, 15, "< Все альбомы", false, mx, my, false, () -> {
-            album = null;
-            scroll = 0;
-            musicSearch.setValue("");
-        });
-        for (int i = scroll; i < Math.min(size, scroll + rows); i++) {
-            int cy = y + 43 + (i - scroll) * 16;
-            if (albums) {
+        for (Music.Track t : Music.tracks) if (!names.contains(t.album())) names.add(t.album());
+        if (query.isEmpty() && album == null) {
+            scroll = Math.max(0, Math.min(scroll, (names.size() + 3) / 4 - 2));
+            for (int i = scroll * 4; i < Math.min(names.size(), scroll * 4 + 8); i++) {
                 String name = names.get(i);
+                int cx = x + 90 + (i - scroll * 4) % 4 * 71, cy = y + 26 + (i - scroll * 4) / 4 * 80;
+                boolean over = mx >= cx && my >= cy && mx < cx + 69 && my < cy + 78;
+                Island.round(g, cx, cy, 69, 78, over ? HOVER : CARD);
+                cover(g, name, cx + 5, cy + 4, 59);
                 long count = Music.tracks.stream().filter(t -> t.album().equals(name)).count();
-                button(g, x + 90, cy, 282, 15, "[" + count + "] " + name, false, mx, my, false, () -> {
+                String label = count + " | " + name;
+                g.drawString(font, font.plainSubstrByWidth(label, 63), cx + 3, cy + 67, TEXT, false);
+                if (over) setTooltipForNextRenderPass(Component.literal(name));
+                hits.add(new Hit(cx, cy, 69, 78, () -> {
                     album = name;
                     scroll = 0;
-                });
-            } else {
-                Music.Track t = found.get(i);
-                button(g, x + 90, cy, 282, 15, "♪ " + t.title(), t.equals(Music.current), mx, my, false,
-                        () -> Music.play(t, found));
+                }));
             }
+        } else {
+            List<Music.Track> found = Music.tracks.stream().filter(t -> query.isEmpty() ? t.album().equals(album)
+                    : (t.title() + " " + t.album()).toLowerCase().contains(query)).toList();
+            button(g, x + 90, y + 26, 282, 15, "< Все альбомы", false, mx, my, false, () -> {
+                album = null;
+                scroll = 0;
+                musicSearch.setValue("");
+            });
+            scroll = Math.max(0, Math.min(scroll, found.size() - 9));
+            if (!found.isEmpty()) cover(g, found.get(Math.min(scroll, found.size() - 1)).album(), x + 90, y + 44, 64);
+            for (int i = scroll; i < Math.min(found.size(), scroll + 9); i++) {
+                Music.Track t = found.get(i);
+                button(g, x + 158, y + 43 + (i - scroll) * 16, 214, 15, t.title(), t.equals(Music.current), mx, my,
+                        false, () -> Music.play(t, found));
+            }
+            if (found.isEmpty()) g.drawString(font, "Перетащи сюда .zip или .ogg", x + 92, y + 120, DIM);
         }
-        if (!albums && found.isEmpty()) g.drawString(font, "Здесь пусто. Положи .ogg в папку альбома.", x + 92, y + 48, DIM);
+        if (!notice.isEmpty()) g.drawString(font, notice, x + 6, y + 218, DIM);
 
         float length = Math.max(1, Music.audio.length);
         g.fill(x + 90, y + 193, x + 372, y + 197, CARD);
@@ -187,7 +241,10 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
         g.drawString(font, Config.MUSIC_VOLUME.get() + "%", x + 226, y + 210, TEXT);
         control(g, x + 252, y, 18, "+", mx, my, () -> volume(10));
         control(g, x + 278, y, 46, "Папка", mx, my, () -> Util.getPlatform().openFile(Music.DIR.toFile()));
-        control(g, x + 326, y, 46, "Обновить", mx, my, Music::scan);
+        control(g, x + 326, y, 46, "Обновить", mx, my, () -> {
+            Music.scan();
+            Covers.clear();
+        });
     }
 
     private void control(GuiGraphics g, int bx, int y, int w, String text, int mx, int my, Runnable action) {
@@ -261,7 +318,7 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
 
     @Override
     public boolean keyPressed(int key, int scan, int modifiers) {
-        EditBox box = tab == 0 ? taskSearch : tab == 2 ? musicSearch : null;
+        EditBox box = tab == 0 ? taskSearch : tab == 1 ? craftSearch : tab == 3 ? musicSearch : null;
         // пока печатаешь в поиске, клавиша E не закрывает окно
         if (key != 256 && box != null && box.isFocused()) {
             box.keyPressed(key, scan, modifiers);

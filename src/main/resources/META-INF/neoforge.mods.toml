@@ -4,7 +4,7 @@ license="MIT"
 
 [[mods]]
 modId="aicompanion"
-version="2.0.0"
+version="3.0.0"
 displayName="AI Companion"
 description="sewerslvt companion with inventory and tasks"
 

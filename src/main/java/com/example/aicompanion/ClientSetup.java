@@ -10,6 +10,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientChatEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
@@ -29,6 +30,7 @@ class ClientSetup {
         bus.addListener((RegisterGuiLayersEvent e) -> e.registerAboveAll(
                 ResourceLocation.fromNamespaceAndPath(AiCompanion.ID, "island"), Island::render));
         NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> Music.tick());
+        NeoForge.EVENT_BUS.addListener((ClientChatEvent e) -> ItemSearch.chat(e.getMessage()));
         NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> Music.stop());
         bus.addListener((EntityRenderersEvent.RegisterRenderers e) ->
                 e.registerEntityRenderer(AiCompanion.COMPANION.get(), Renderer::new));
@@ -45,7 +47,7 @@ class ClientSetup {
                 ResourceLocation.fromNamespaceAndPath(AiCompanion.ID, "textures/entity/sewerslvt.png");
 
         Renderer(EntityRendererProvider.Context ctx) {
-            super(ctx, new PlayerModel<>(ctx.bakeLayer(ModelLayers.PLAYER_SLIM), true), 0.5f);
+            super(ctx, new AnimatedModel(ctx.bakeLayer(ModelLayers.PLAYER_SLIM)), 0.5f);
             addLayer(new HumanoidArmorLayer<>(this,
                     new HumanoidArmorModel<>(ctx.bakeLayer(ModelLayers.PLAYER_SLIM_INNER_ARMOR)),
                     new HumanoidArmorModel<>(ctx.bakeLayer(ModelLayers.PLAYER_SLIM_OUTER_ARMOR)),

@@ -10,6 +10,8 @@ import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
@@ -113,21 +115,51 @@ public class AiCompanion {
     private static void command(ServerPlayer p, String text) {
         Companion c = find(p);
         if (c == null) return;
+        // крафт разбирает клиент: только он знает русские названия предметов
+        if (text.contains("скрафт") || ((text.contains("сделай") || text.contains("создай")) && !Task.isPlan(text))) return;
+        String answer = answer(p, c, text);
+        if (answer != null) {
+            if (answer.startsWith("Я тут")) say(p, "ok", answer, Component.literal(c.blockPosition().toShortString()));
+            else say(p, "ok", answer);
+            return;
+        }
         List<Task> tasks = new ArrayList<>();
         for (String part : text.split(" и |,| потом | затем ")) {
             Task t = Task.parse(part);
             if (t != null) tasks.add(t);
         }
         if (tasks.isEmpty()) {
-            if (text.contains("привет")) say(p, "hello", "Привет! Я так рада тебя видеть.");
-            else if (text.contains("что у тебя")) say(p, "ok", "У меня: " + c.inventoryText());
-            else if (text.contains("как ты")) say(p, "ok", "Здоровье " + (int) c.getHealth() + ", сытость " + c.food() + ".");
+            if (text.contains("что у тебя")) say(p, "ok", "У меня:", c.inventoryText());
+            else if (text.startsWith("sewer") || text.startsWith("сева")) say(p, "ok", "Я не совсем поняла, повтори по-другому.");
             return;
         }
         var number = Pattern.compile("\\d{1,3}").matcher(text);
-        if (number.find()) c.amount = Math.max(1, Math.min(64, Integer.parseInt(number.group())));
+        c.amount = number.find() ? Math.max(1, Math.min(64, Integer.parseInt(number.group()))) : 16;
+        int count = c.amount;
         c.assign(p, tasks.get(0));
-        c.queue.addAll(tasks.subList(1, tasks.size()));
+        for (Task t : tasks.subList(1, tasks.size())) c.queue.add(new Companion.Step(t, count));
+    }
+
+    private static String answer(ServerPlayer p, Companion c, String text) {
+        if (text.contains("привет")) return "Привет! Я так рада тебя видеть.";
+        if (text.contains("кто ты")) return "Я твоя помощница. Зови меня, когда нужно.";
+        if (text.contains("что ты умеешь") || text.contains("помощь"))
+            return "Я умею добывать, крафтить, строить, сражаться и включать музыку.";
+        if (text.contains("спасибо")) return "Всегда пожалуйста!";
+        if (text.contains("люблю") || text.contains("милая")) return "Ой, ты меня смущаешь. Ты мне тоже очень нравишься.";
+        if (text.contains("как дела") || text.contains("как ты")) return "У меня всё хорошо, спасибо, что спросил.";
+        if (text.contains("где ты")) return "Я тут, смотри:";
+        if (text.contains("что дальше") || text.contains("что делать")) {
+            var inv = p.getInventory();
+            if (inv.contains(new ItemStack(Items.DIAMOND_PICKAXE))) return "Ты отлично готов. Можно строить портал.";
+            if (inv.contains(new ItemStack(Items.IRON_PICKAXE))) return "Пора за алмазами. Напиши: алмазный набор.";
+            if (inv.contains(new ItemStack(Items.STONE_PICKAXE))) return "Пора добыть железо. Напиши: железный набор.";
+            return "Начни с дерева. Напиши мне: стартовый набор.";
+        }
+        if (text.contains("который час") || text.contains("время"))
+            return p.level().getDayTime() % 24000 > 11500 ? "Уже темнеет, будь осторожен."
+                    : "Сейчас день, самое время заняться делами.";
+        return null;
     }
 
     static void say(ServerPlayer p, String text) {
@@ -135,7 +167,11 @@ public class AiCompanion {
     }
 
     static void say(ServerPlayer p, String voice, String text) {
-        p.sendSystemMessage(Component.literal("§d♡ sewerslvt:§f " + text));
+        say(p, voice, text, Component.empty());
+    }
+
+    static void say(ServerPlayer p, String voice, String text, Component extra) {
+        p.sendSystemMessage(Component.literal("§d♡ sewerslvt:§f " + text + " ").append(extra));
         PacketDistributor.sendToPlayer(p, new Net.Say(voice, text));
     }
 

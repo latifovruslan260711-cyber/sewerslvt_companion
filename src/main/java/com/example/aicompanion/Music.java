@@ -6,6 +6,9 @@ import net.neoforged.fml.loading.FMLPaths;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.*;
 import java.util.stream.Stream;
 
@@ -48,7 +51,8 @@ class Music {
         queue = List.copyOf(list);
         current = track;
         started = false;
-        audio.play(track.file());
+        audio.gain = Config.MUSIC_VOLUME.get();
+        audio.play(() -> Files.readAllBytes(track.file()));
     }
 
     static void skip(int step) {
@@ -78,6 +82,43 @@ class Music {
         } else if (!audio.paused() && started) {
             skip(1);
         }
+    }
+
+    private static String plain(String name) {
+        return name.toLowerCase().replaceAll("[^a-z0-9]", "");
+    }
+
+    // перетащенные в окно .ogg и .zip раскладываются по альбомам; возвращает число песен
+    static int importFiles(List<Path> paths, String openAlbum) {
+        int added = 0;
+        for (Path path : paths) {
+            String name = path.getFileName().toString(), lower = name.toLowerCase();
+            try {
+                if (lower.endsWith(".ogg")) {
+                    Path dir = openAlbum == null || openAlbum.equals("Разное") ? DIR : DIR.resolve(openAlbum);
+                    Files.copy(path, dir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+                    added++;
+                } else if (lower.endsWith(".zip")) {
+                    String album = Arrays.stream(ALBUMS).filter(a -> plain(name).contains(plain(a)))
+                            .max(Comparator.comparingInt(String::length))
+                            .orElse(name.substring(0, name.length() - 4));
+                    Path dir = Files.createDirectories(DIR.resolve(album));
+                    try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(path))) {
+                        for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
+                            String file = e.getName().substring(e.getName().lastIndexOf('/') + 1);
+                            String f = file.toLowerCase();
+                            if (e.isDirectory() || !(f.endsWith(".ogg") || f.matches("cover\\.(png|jpe?g)"))) continue;
+                            Files.copy(zip, dir.resolve(file), StandardCopyOption.REPLACE_EXISTING);
+                            if (f.endsWith(".ogg")) added++;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        scan();
+        Covers.clear();
+        return added;
     }
 
     static String time(float seconds) {

@@ -8,9 +8,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 record Task(int id, Kind kind, int category, String title, String icon, String arg, String stems) {
-    enum Kind { CMD, MINE, HUNT, KILL, BUILD }
+    enum Kind { CMD, MINE, HUNT, KILL, BUILD, CRAFT, CHAIN }
 
-    static final String[] CATEGORIES = {"Команды", "Дерево", "Руды", "Блоки", "Природа", "Охота", "Бой", "Стройка"};
+    static final String[] CATEGORIES = {"Команды", "Дерево", "Руды", "Блоки", "Природа", "Охота", "Бой", "Стройка", "Путь"};
     static final List<Task> ALL = new ArrayList<>();
 
     // название;иконка;цель;слова для чата
@@ -171,6 +171,35 @@ record Task(int id, Kind kind, int category, String title, String icon, String a
             Пирамида;sandstone;pyramid,9,5,9;пирамид
             Большая пирамида;chiseled_sandstone;pyramid,13,7,13;больш пирамид
             """);
+        add(Kind.CHAIN, 8, """
+            Стартовый набор;wooden_pickaxe;Любое дерево=6,@crafting_table=1,@wooden_pickaxe=1,Камень=14,@stone_pickaxe=1,@stone_axe=1,@stone_sword=1,@furnace=1;стартовый набор|начни игру
+            Железный набор;iron_chestplate;Железо=26,Уголь=8,@iron_pickaxe=1,@iron_sword=1,@iron_helmet=1,@iron_chestplate=1,@iron_leggings=1,@iron_boots=1,@shield=1;железный набор|железн брон
+            Алмазный набор;diamond_chestplate;Алмазы=29,@diamond_pickaxe=1,@diamond_sword=1,@diamond_helmet=1,@diamond_chestplate=1,@diamond_leggings=1,@diamond_boots=1;алмазный набор|алмазн брон
+            Факелы;torch;Уголь=8,@torch=32;запас факел
+            Запас еды;cooked_beef;Любая дичь=8,Собрать вещи=8;запас еды
+            Кровать;red_bed;Овцы=3,Любое дерево=2,@white_bed=1;добудь кровать
+            Сундуки;chest;Любое дерево=8,@chest=4;запас сундук
+            Ведро;bucket;Железо=3,@bucket=1;добудь ведро
+            Лук и стрелы;bow;Пауки=3,Гравий=8,Куры=4,@bow=1,@arrow=16;лук и стрел
+            Портал в ад;flint_and_steel;Обсидиан=10,@flint_and_steel=1;портал
+            Стол зачарований;enchanting_table;Алмазы=2,Обсидиан=4,Сахарный тростник=3,Коровы=2,@enchanting_table=1;зачарован
+            """);
+    }
+
+    static Task byTitle(String title) {
+        for (Task t : ALL) if (t.title.equals(title)) return t;
+        return null;
+    }
+
+    // ids через запятую: крафтится первый, который получится
+    static Task craft(String ids, int retries) {
+        return new Task(-1, Kind.CRAFT, 0, "Крафт", "crafting_table", ids, "" + retries);
+    }
+
+    // дом или цепочка остаются задачей, даже если сказано "сделай"
+    static boolean isPlan(String text) {
+        Task t = parse(text);
+        return t != null && (t.kind == Kind.BUILD || t.kind == Kind.CHAIN);
     }
 
     ItemStack stack() {

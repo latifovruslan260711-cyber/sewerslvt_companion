@@ -11,8 +11,6 @@ import org.lwjgl.system.libc.LibCStdlib;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 
 // проигрыватель одного .ogg файла через OpenAL
@@ -20,8 +18,13 @@ class Audio {
     private int source, buffer, request;
     float length;
     boolean loading, failed;
+    int gain = 100;
 
-    void play(Path file) {
+    interface Bytes {
+        byte[] read() throws Exception;
+    }
+
+    void play(Bytes file) {
         stop();
         loading = true;
         int mine = ++request;
@@ -30,7 +33,7 @@ class Audio {
             int channels = 0, rate = 0;
             ByteBuffer data = null;
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                byte[] bytes = Files.readAllBytes(file);
+                byte[] bytes = file.read();
                 data = MemoryUtil.memAlloc(bytes.length);
                 data.put(bytes).flip();
                 IntBuffer c = stack.mallocInt(1), r = stack.mallocInt(1);
@@ -58,6 +61,7 @@ class Audio {
                 AL10.alBufferData(buffer, channels == 1 ? AL10.AL_FORMAT_MONO16 : AL10.AL_FORMAT_STEREO16, pcm, rate);
                 AL10.alSourcei(source, AL10.AL_BUFFER, buffer);
                 AL10.alSourcei(source, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
+                AL10.alSourcef(source, AL10.AL_GAIN, gain / 100f);
                 AL10.alSourcePlay(source);
             }
         }
