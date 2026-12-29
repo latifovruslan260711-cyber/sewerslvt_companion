@@ -1,0 +1,11 @@
+{
+  "aicompanion.configuration.title": "Настройки sewerslvt",
+  "aicompanion.configuration.section.aicompanion.client.toml": "Настройки sewerslvt",
+  "aicompanion.configuration.section.aicompanion.client.toml.title": "Настройки sewerslvt",
+  "aicompanion.configuration.island": "Остров с песней",
+  "aicompanion.configuration.halo": "Венок во время музыки",
+  "aicompanion.configuration.voice": "Голос",
+  "aicompanion.configuration.windowsVoice": "Запасной голос Windows",
+  "aicompanion.configuration.musicVolume": "Громкость музыки",
+  "aicompanion.configuration.voiceVolume": "Громкость голоса"
+}

@@ -43,6 +43,8 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
+import net.minecraft.world.entity.monster.Enemy;
+
 import java.util.*;
 
 public class Companion extends PathfinderMob {
@@ -55,6 +57,7 @@ public class Companion extends PathfinderMob {
     UUID owner;
     boolean stay;
     Task task;
+    final Deque<Task> queue = new ArrayDeque<>();
     int amount = 16;
     private float exhaustion;
     private final Deque<BlockPos> plan = new ArrayDeque<>();
@@ -105,14 +108,25 @@ public class Companion extends PathfinderMob {
     }
 
     void assign(ServerPlayer p, Task t) {
+        queue.clear();
+        start(p, t);
+    }
+
+    private void start(ServerPlayer p, Task t) {
         reset();
-        stay = t == Task.STAY;
-        if (t == Task.FOLLOW) AiCompanion.say(p, "Уже иду!");
-        else if (t == Task.STAY) AiCompanion.say(p, "Хорошо, жду тебя здесь.");
-        else {
-            task = t;
-            if (t.builds()) blueprint(p, t);
-            AiCompanion.say(p, "Уже иду! Задача: " + t.title + ".");
+        stay = t.arg().equals("stay");
+        switch (t.arg()) {
+            case "follow" -> AiCompanion.say(p, "ok", "Уже иду!");
+            case "stay" -> AiCompanion.say(p, "ok", "Хорошо, жду тебя здесь.");
+            case "stop" -> {
+                queue.clear();
+                AiCompanion.say(p, "ok", "Всё, остановилась.");
+            }
+            default -> {
+                task = t;
+                if (t.kind() == Task.Kind.BUILD) blueprint(p, t);
+                AiCompanion.say(p, "ok", "Уже делаю: " + t.title() + ".");
+            }
         }
     }
 
@@ -136,23 +150,15 @@ public class Companion extends PathfinderMob {
 
     private void finish(ServerPlayer p, String text) {
         reset();
-        AiCompanion.say(p, text);
-    }
-
-    private void go(Entity e) {
-        if (tickCount % 10 == 0) getNavigation().moveTo(e, 1.15);
-    }
-
-    @Override
-    public void aiStep() {
-        updateSwingTime();
-        super.aiStep();
+        AiCompanion.say(p, "done", text);
+        Task next = queue.poll();
+        if (next != null) start(p, next);
     }
 
     @Override
     protected void customServerAiStep() {
         if (tickCount % 20 == 0) survive();
-        entityData.set(STATUS, task != null ? task.title + ": " + done : stay ? "Жду на месте" : "Иду за тобой");
+        entityData.set(STATUS, task != null ? task.title() + ": " + done : stay ? "Жду на месте" : "Иду за тобой");
         if (owner == null) return;
         ServerPlayer p = getServer().getPlayerList().getPlayer(owner);
         if (p == null || p.level() != level()) return;
@@ -162,8 +168,9 @@ public class Companion extends PathfinderMob {
             return;
         }
         setSprinting(food() > 6 && task == null && distanceTo(p) > 8);
-        boolean hunting = task == Task.KILL;
-        LivingEntity enemy = nearestEnemy(hunting ? 16 : 6, hunting);
+        boolean hunting = task != null && task.kind() == Task.Kind.KILL;
+        LivingEntity enemy = hunting ? victim() : null;
+        if (enemy == null) enemy = nearestEnemy(6, false);
         if (enemy != null) {
             if (fight(enemy) && hunting && ++done >= amount) finish(p, "Всех победила!");
             return;
@@ -176,13 +183,27 @@ public class Companion extends PathfinderMob {
             }
             return;
         }
-        if (task != Task.GIVE && tickCount % 10 == 0) pickUp(1.5);
-        if (task.builds()) build(p);
-        else if (task == Task.KILL) finish(p, "Рядом нет врагов.");
-        else if (task == Task.HUNT) hunt(p);
-        else if (task == Task.COLLECT) collect(p);
-        else if (task == Task.GIVE) give(p);
-        else mine(p);
+        if (!task.arg().equals("give") && tickCount % 10 == 0) pickUp(1.5);
+        switch (task.kind()) {
+            case BUILD -> build(p);
+            case KILL -> finish(p, "Таких врагов рядом нет.");
+            case HUNT -> hunt(p);
+            case MINE -> mine(p);
+            case CMD -> {
+                if (task.arg().equals("collect")) collect(p);
+                else give(p);
+            }
+        }
+    }
+
+    private LivingEntity victim() {
+        return level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(20), m -> m.isAlive() && m != this
+                        && m instanceof Enemy && hasLineOfSight(m) && isType(m, task.arg()))
+                .stream().min(Comparator.comparingDouble(this::distanceToSqr)).orElse(null);
+    }
+
+    private static boolean isType(Entity e, String id) {
+        return id.isEmpty() || BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath().equals(id);
     }
 
     // голод, еда и регенерация как у игрока
@@ -257,14 +278,18 @@ public class Companion extends PathfinderMob {
         }
     }
 
-    private boolean wanted(BlockPos pos, Task type) {
+    private boolean wanted(BlockPos pos, Task t) {
         BlockState state = level().getBlockState(pos);
         if (state.isAir() || state.hasBlockEntity()) return false;
-        if (type == Task.FARM) return state.getBlock() instanceof CropBlock crop && crop.isMaxAge(state);
-        boolean tag = type.target.startsWith("#");
-        ResourceLocation id = ResourceLocation.parse(tag ? type.target.substring(1) : type.target);
-        return tag ? state.is(TagKey.create(Registries.BLOCK, id))
-                : BuiltInRegistries.BLOCK.getKey(state.getBlock()).equals(id);
+        if (state.getBlock() instanceof CropBlock crop && !crop.isMaxAge(state)) return false;
+        String id = t.arg();
+        if (id.startsWith("^")) {
+            if (!level().getBlockState(pos.below()).is(state.getBlock())) return false;
+            id = id.substring(1);
+        }
+        if (id.startsWith("#"))
+            return state.is(TagKey.create(Registries.BLOCK, ResourceLocation.parse(id.substring(1))));
+        return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath().equals(id);
     }
 
     // только открытые блоки, чтобы не копать сквозь стены
@@ -279,20 +304,14 @@ public class Companion extends PathfinderMob {
     private void mine(ServerPlayer p) {
         ServerLevel level = (ServerLevel) level();
         if (done >= amount) {
-            finish(p, "Готово! " + task.title + ": " + done + ".");
+            finish(p, "Готово! " + task.title() + ": " + done + ".");
             return;
         }
         if (target == null) {
             if (tickCount % 10 != 0) return;
             BlockPos c = blockPosition();
-            double best = Double.MAX_VALUE;
-            for (BlockPos pos : BlockPos.betweenClosed(c.offset(-20, -8, -20), c.offset(20, 10, 20))) {
-                double d = pos.distSqr(c);
-                if (d < best && !pos.equals(c.below()) && !skipped.contains(pos) && wanted(pos, task) && exposed(pos)) {
-                    best = d;
-                    target = pos.immutable();
-                }
-            }
+            target = BlockPos.findClosestMatch(c, 20, 10, pos -> !pos.equals(c.below()) && !skipped.contains(pos)
+                    && wanted(pos, task) && exposed(pos)).map(BlockPos::immutable).orElse(null);
             if (target == null) finish(p, needTool ? "Мне нужен инструмент получше." : "Больше не вижу такого рядом.");
             return;
         }
@@ -360,19 +379,24 @@ public class Companion extends PathfinderMob {
     private void blueprint(ServerPlayer p, Task t) {
         Direction forward = p.getDirection(), right = forward.getClockWise();
         BlockPos start = p.blockPosition().relative(forward, 2);
-        int half = t == Task.TOWER || t == Task.BRIDGE ? 1 : t == Task.HOUSE ? 2 : 3;
-        int depth = t == Task.BRIDGE ? 12 : t == Task.WALL ? 1 : t == Task.PLATFORM ? 7 : half * 2 + 1;
-        int height = t == Task.TOWER ? 5 : t == Task.HOUSE ? 4 : t == Task.WALL ? 3 : 1;
-        boolean room = t == Task.HOUSE || t == Task.TOWER;
-        for (int y = 0; y < height; y++) {
+        String[] f = t.arg().split(",");
+        String shape = f[0];
+        int width = Integer.parseInt(f[1]), height = Integer.parseInt(f[2]), depth = Integer.parseInt(f[3]);
+        int half = width / 2;
+        for (int y = 0; y < (shape.equals("stairs") ? depth : height); y++) {
             for (int z = 0; z < depth; z++) {
                 for (int x = -half; x <= half; x++) {
                     boolean edge = Math.abs(x) == half || z == 0 || z == depth - 1;
-                    boolean door = room && x == 0 && z == 0 && y < 2;
-                    boolean roof = t == Task.HOUSE && y == 3;
-                    if (door || (room && !edge && !roof)) continue;
-                    int up = t == Task.BRIDGE || t == Task.PLATFORM ? -1 : y;
-                    plan.add(start.relative(forward, z).relative(right, x).above(up));
+                    boolean door = (shape.equals("house") || (shape.equals("ring") && height > 1)) && x == 0 && z == 0 && y < 2;
+                    boolean place = switch (shape) {
+                        case "house" -> !door && (edge || y == height - 1);
+                        case "ring" -> !door && edge;
+                        case "stairs" -> y == z;
+                        case "pyramid" -> Math.abs(x) <= half - y && z >= y && z < depth - y;
+                        default -> true;
+                    };
+                    if (place) plan.add(start.relative(forward, z).relative(right, x)
+                            .above(shape.equals("floor") ? -1 : y));
                 }
             }
         }
@@ -414,9 +438,11 @@ public class Companion extends PathfinderMob {
 
     private void hunt(ServerPlayer p) {
         if (prey == null || !prey.isAlive()) {
-            prey = level().getEntitiesOfClass(Animal.class, getBoundingBox().inflate(20), a -> a.isAlive()
+            Set<String> food = Set.of("cow", "pig", "sheep", "chicken", "rabbit");
+            prey = level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(24), a -> a.isAlive() && a != this
                             && !a.isBaby() && !a.hasCustomName()
-                            && (a instanceof Cow || a instanceof Pig || a instanceof Sheep || a instanceof Chicken || a instanceof Rabbit))
+                            && (task.arg().isEmpty() ? food.contains(BuiltInRegistries.ENTITY_TYPE.getKey(a.getType()).getPath())
+                            : isType(a, task.arg())))
                     .stream().min(Comparator.comparingDouble(this::distanceToSqr)).orElse(null);
             timer = 0;
         }
@@ -462,6 +488,15 @@ public class Companion extends PathfinderMob {
             if (!stack.isEmpty()) spawnAtLocation(stack);
         }
         finish(p, "Держи.");
+    }
+
+    String inventoryText() {
+        StringJoiner out = new StringJoiner(", ");
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            ItemStack s = inv.getItem(i);
+            if (!s.isEmpty()) out.add(s.getHoverName().getString() + " x" + s.getCount());
+        }
+        return out.length() == 0 ? "пусто." : out.toString();
     }
 
     void dropAll() {

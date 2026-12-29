@@ -15,6 +15,8 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
@@ -45,12 +47,13 @@ public class AiCompanion {
     private static final Map<UUID, Integer> spawnIn = new HashMap<>(), openIn = new HashMap<>();
     private static final Map<UUID, String> chat = new HashMap<>();
 
-    public AiCompanion(IEventBus bus) {
+    public AiCompanion(IEventBus bus, ModContainer container) {
+        container.registerConfig(ModConfig.Type.CLIENT, Config.SPEC);
         ENTITIES.register(bus);
         MENUS.register(bus);
         bus.addListener((EntityAttributeCreationEvent e) -> e.put(COMPANION.get(), Companion.attributes().build()));
         bus.addListener(Net::register);
-        if (FMLEnvironment.dist == Dist.CLIENT) ClientSetup.init(bus);
+        if (FMLEnvironment.dist == Dist.CLIENT) ClientSetup.init(bus, container);
 
         NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent e) -> spawnIn.put(e.getEntity().getUUID(), 30));
         NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent e) -> {
@@ -110,19 +113,30 @@ public class AiCompanion {
     private static void command(ServerPlayer p, String text) {
         Companion c = find(p);
         if (c == null) return;
-        Task task = Task.parse(text);
-        if (task == null) {
-            if (text.contains("привет")) say(p, "Привет! Я так рада тебя видеть.");
+        List<Task> tasks = new ArrayList<>();
+        for (String part : text.split(" и |,| потом | затем ")) {
+            Task t = Task.parse(part);
+            if (t != null) tasks.add(t);
+        }
+        if (tasks.isEmpty()) {
+            if (text.contains("привет")) say(p, "hello", "Привет! Я так рада тебя видеть.");
+            else if (text.contains("что у тебя")) say(p, "ok", "У меня: " + c.inventoryText());
+            else if (text.contains("как ты")) say(p, "ok", "Здоровье " + (int) c.getHealth() + ", сытость " + c.food() + ".");
             return;
         }
         var number = Pattern.compile("\\d{1,3}").matcher(text);
         if (number.find()) c.amount = Math.max(1, Math.min(64, Integer.parseInt(number.group())));
-        c.assign(p, task);
+        c.assign(p, tasks.get(0));
+        c.queue.addAll(tasks.subList(1, tasks.size()));
     }
 
     static void say(ServerPlayer p, String text) {
+        say(p, "ok", text);
+    }
+
+    static void say(ServerPlayer p, String voice, String text) {
         p.sendSystemMessage(Component.literal("§d♡ sewerslvt:§f " + text));
-        PacketDistributor.sendToPlayer(p, new Net.Say(text));
+        PacketDistributor.sendToPlayer(p, new Net.Say(voice, text));
     }
 
     static Companion find(ServerPlayer p) {
@@ -159,7 +173,7 @@ public class AiCompanion {
             if (!p.serverLevel().noCollision(c)) c.moveTo(p.getX(), p.getY(), p.getZ(), p.getYRot(), 0);
             p.serverLevel().addFreshEntity(c);
         }
-        say(p, "Я рядом! Нажми С, чтобы открыть моё меню.");
+        say(p, "hello", "Я рядом! Нажми С, чтобы открыть моё меню.");
     }
 
     static void open(ServerPlayer p) {

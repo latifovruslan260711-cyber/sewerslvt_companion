@@ -24,11 +24,11 @@ public class CompanionMenu extends AbstractContainerMenu {
     public CompanionMenu(int id, Inventory player, Companion companion) {
         super(AiCompanion.MENU.get(), id);
         this.companion = companion;
-        for (int i = 0; i < 27; i++) addSlot(new Cell(companion.inv, i, 12 + i % 9 * 18, 76 + i / 9 * 18));
+        for (int i = 0; i < 27; i++) addSlot(new Cell(companion.inv, i, 96 + i % 9 * 18, 52 + i / 9 * 18));
         Container gear = new Gear();
         for (int i = 0; i < 6; i++) {
             EquipmentSlot type = GEAR[i];
-            addSlot(new Cell(gear, i, 12 + i * 18 + (i > 3 ? 8 : 0), 50) {
+            addSlot(new Cell(gear, i, 96 + i * 18 + (i > 3 ? 8 : 0), 24) {
                 @Override
                 public boolean mayPlace(ItemStack stack) {
                     return !type.isArmor() || stack.canEquip(type, companion);
@@ -38,18 +38,8 @@ public class CompanionMenu extends AbstractContainerMenu {
                 public int getMaxStackSize() { return type.isArmor() ? 1 : 64; }
             });
         }
-        for (int i = 0; i < 27; i++) addSlot(new Cell(player, i + 9, 12 + i % 9 * 18, 144 + i / 9 * 18));
-        for (int i = 0; i < 9; i++) addSlot(new Cell(player, i, 12 + i * 18, 202));
-    }
-
-    // 0..99 задачи, 101..164 количество
-    @Override
-    public boolean clickMenuButton(Player player, int id) {
-        if (player.level().isClientSide || !player.getUUID().equals(companion.owner)) return false;
-        if (id > 100 && id <= 164) companion.amount = id - 100;
-        else if (id >= 0 && id < Task.values().length)
-            companion.assign((net.minecraft.server.level.ServerPlayer) player, Task.values()[id]);
-        return true;
+        for (int i = 0; i < 27; i++) addSlot(new Cell(player, i + 9, 96 + i % 9 * 18, 134 + i / 9 * 18));
+        for (int i = 0; i < 9; i++) addSlot(new Cell(player, i, 96 + i * 18, 192));
     }
 
     @Override
