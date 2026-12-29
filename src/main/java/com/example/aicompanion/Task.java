@@ -3,42 +3,53 @@ package com.example.aicompanion;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 
-// slot: место кнопки в меню; target: тег или id блока
+// words: по каким словам в чате узнаётся задача; постройки стоят первыми
 enum Task {
-    COPPER(33, "Добыть медь", Items.RAW_COPPER, "#minecraft:copper_ores"),
-    REDSTONE(34, "Добыть редстоун", Items.REDSTONE, "#minecraft:redstone_ores"),
-    SAND(35, "Копать песок", Items.SAND, "#minecraft:sand"),
-    FOLLOW(36, "Иди за мной", Items.LEAD, ""),
-    STAY(37, "Стой тут", Items.OAK_FENCE, ""),
-    WOOD(38, "Рубить дерево", Items.OAK_LOG, "#minecraft:logs"),
-    STONE(39, "Добыть камень", Items.STONE, "#minecraft:base_stone_overworld"),
-    COAL(40, "Добыть уголь", Items.COAL, "#minecraft:coal_ores"),
-    IRON(41, "Добыть железо", Items.RAW_IRON, "#minecraft:iron_ores"),
-    GOLD(42, "Добыть золото", Items.RAW_GOLD, "#minecraft:gold_ores"),
-    DIAMOND(43, "Добыть алмазы", Items.DIAMOND, "#minecraft:diamond_ores"),
-    FARM(44, "Собрать урожай", Items.WHEAT, ""),
-    HUNT(45, "Охота", Items.BEEF, ""),
-    KILL(46, "Бить мобов", Items.IRON_SWORD, ""),
-    COLLECT(47, "Собрать вещи", Items.HOPPER, ""),
-    GIVE(48, "Отдай всё", Items.CHEST, ""),
-    HOUSE(49, "Построить дом 5x5", Items.OAK_DOOR, ""),
-    WALL(50, "Построить стену", Items.BRICKS, ""),
-    TOWER(51, "Построить башню", Items.STONE_BRICKS, ""),
-    BRIDGE(52, "Построить мост", Items.OAK_SLAB, ""),
-    PLATFORM(53, "Построить площадку", Items.SMOOTH_STONE, "");
+    HOUSE("Дом", Items.OAK_DOOR, "", "дом"),
+    WALL("Стена", Items.BRICKS, "", "стен"),
+    TOWER("Башня", Items.STONE_BRICKS, "", "башн"),
+    BRIDGE("Мост", Items.OAK_SLAB, "", "мост"),
+    PLATFORM("Площадка", Items.SMOOTH_STONE, "", "площадк"),
+    FOLLOW("За мной", Items.LEAD, "", "за мной|ко мне|сюда"),
+    STAY("Стой тут", Items.OAK_FENCE, "", "стой|жди"),
+    GIVE("Отдай всё", Items.CHEST, "", "отдай|принеси мне"),
+    COLLECT("Собрать", Items.HOPPER, "", "собери вещи|подбери|лут"),
+    WOOD("Дерево", Items.OAK_LOG, "#minecraft:logs", "дерев|бревн|сруби|руби"),
+    COAL("Уголь", Items.COAL, "#minecraft:coal_ores", "уголь|угля"),
+    IRON("Железо", Items.RAW_IRON, "#minecraft:iron_ores", "желез"),
+    COPPER("Медь", Items.RAW_COPPER, "#minecraft:copper_ores", "медь|меди"),
+    GOLD("Золото", Items.RAW_GOLD, "#minecraft:gold_ores", "золот"),
+    REDSTONE("Редстоун", Items.REDSTONE, "#minecraft:redstone_ores", "редстоун"),
+    LAPIS("Лазурит", Items.LAPIS_LAZULI, "#minecraft:lapis_ores", "лазурит"),
+    DIAMOND("Алмазы", Items.DIAMOND, "#minecraft:diamond_ores", "алмаз"),
+    STONE("Камень", Items.STONE, "#minecraft:base_stone_overworld", "камень|камня"),
+    SAND("Песок", Items.SAND, "#minecraft:sand", "песок|песка"),
+    DIRT("Земля", Items.DIRT, "#minecraft:dirt", "земл"),
+    GRAVEL("Гравий", Items.GRAVEL, "minecraft:gravel", "грави"),
+    FARM("Урожай", Items.WHEAT, "", "урожай|ферм"),
+    HUNT("Охота", Items.BEEF, "", "охот|мясо|еды"),
+    KILL("Бить мобов", Items.IRON_SWORD, "", "убей|моб|защити|атакуй");
 
-    final int slot;
-    final String title, target;
+    final String title, target, words;
     final Item icon;
 
-    Task(int slot, String title, Item icon, String target) {
-        this.slot = slot;
+    Task(String title, Item icon, String target, String words) {
         this.title = title;
         this.icon = icon;
         this.target = target;
+        this.words = words;
     }
 
     boolean builds() {
-        return ordinal() >= HOUSE.ordinal();
+        return ordinal() <= PLATFORM.ordinal();
+    }
+
+    static Task parse(String text) {
+        for (Task t : values()) {
+            for (String word : t.words.split("\\|")) {
+                if ((" " + text).contains(" " + word)) return t;
+            }
+        }
+        return null;
     }
 }

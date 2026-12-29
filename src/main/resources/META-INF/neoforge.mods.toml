@@ -1,11 +1,23 @@
+modLoader="javafml"
+loaderVersion="[4,)"
 license="MIT"
 
 [[mods]]
 modId="aicompanion"
-version="3.0.0"
-displayName="sewerslvt companion"
+version="4.0.0"
+displayName="AI Companion"
+description="sewerslvt companion with inventory and tasks"
 
 [[dependencies.aicompanion]]
 modId="neoforge"
 type="required"
-versionRange="[26.3,)"
+versionRange="[21.1,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.aicompanion]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+ordering="NONE"
+side="BOTH"

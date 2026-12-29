@@ -1,43 +1,48 @@
 package com.example.aicompanion;
 
-import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.HumanoidArmorModel;
+import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayers;
-import net.minecraft.client.renderer.entity.ArmorModelSet;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
 import net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer;
-import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
-import net.minecraft.resources.Identifier;
-import net.neoforged.api.distmarker.Dist;
+import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
-import net.neoforged.fml.common.Mod;
+import net.minecraft.client.KeyMapping;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.lwjgl.glfw.GLFW;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
+import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 
-@Mod(value = AiCompanion.ID, dist = Dist.CLIENT)
-public class ClientSetup {
-    public ClientSetup(IEventBus bus) {
+class ClientSetup {
+    static void init(IEventBus bus) {
         bus.addListener((EntityRenderersEvent.RegisterRenderers e) ->
                 e.registerEntityRenderer(AiCompanion.COMPANION.get(), Renderer::new));
+        KeyMapping key = new KeyMapping("Меню sewerslvt", GLFW.GLFW_KEY_C, "sewerslvt");
+        bus.addListener((RegisterKeyMappingsEvent e) -> e.register(key));
+        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post e) -> {
+            while (key.consumeClick()) PacketDistributor.sendToServer(new Net.Open());
+        });
+        bus.addListener((RegisterMenuScreensEvent e) -> e.register(AiCompanion.MENU.get(), CompanionScreen::new));
     }
 
-    static class Renderer extends HumanoidMobRenderer<Companion, HumanoidRenderState, HumanoidModel<HumanoidRenderState>> {
-        private static final Identifier SKIN =
-                Identifier.fromNamespaceAndPath(AiCompanion.ID, "textures/entity/sewerslvt.png");
+    static class Renderer extends HumanoidMobRenderer<Companion, PlayerModel<Companion>> {
+        private static final ResourceLocation SKIN =
+                ResourceLocation.fromNamespaceAndPath(AiCompanion.ID, "textures/entity/sewerslvt.png");
 
         Renderer(EntityRendererProvider.Context ctx) {
-            super(ctx, new HumanoidModel<>(ctx.bakeLayer(ModelLayers.PLAYER_SLIM)), 0.5f);
+            super(ctx, new PlayerModel<>(ctx.bakeLayer(ModelLayers.PLAYER_SLIM), true), 0.5f);
             addLayer(new HumanoidArmorLayer<>(this,
-                    ArmorModelSet.bake(ModelLayers.PLAYER_SLIM_ARMOR, ctx.getModelSet(), HumanoidModel::new),
-                    ctx.getEquipmentRenderer()));
+                    new HumanoidArmorModel<>(ctx.bakeLayer(ModelLayers.PLAYER_SLIM_INNER_ARMOR)),
+                    new HumanoidArmorModel<>(ctx.bakeLayer(ModelLayers.PLAYER_SLIM_OUTER_ARMOR)),
+                    ctx.getModelManager()));
         }
 
         @Override
-        public HumanoidRenderState createRenderState() {
-            return new HumanoidRenderState();
-        }
-
-        @Override
-        public Identifier getTextureLocation(HumanoidRenderState state) {
+        public ResourceLocation getTextureLocation(Companion entity) {
             return SKIN;
         }
     }
