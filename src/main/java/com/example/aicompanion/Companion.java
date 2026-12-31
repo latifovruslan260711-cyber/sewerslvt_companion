@@ -29,9 +29,22 @@ import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.food.FoodProperties;
-import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.SwordItem;
+import net.minecraft.world.item.ArmorItem;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceBlock;
+import net.minecraft.world.level.block.IronBarsBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.entity.HopperBlockEntity;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.Container;
+import net.minecraft.world.entity.projectile.Arrow;
+import net.minecraft.tags.FluidTags;
+import net.neoforged.neoforge.common.Tags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -64,10 +77,20 @@ public class Companion extends PathfinderMob {
             SynchedEntityData.defineId(Companion.class, EntityDataSerializers.INT);
     final Deque<Step> queue = new ArrayDeque<>();
     private int action;
-    private boolean toolTried;
+    private final Set<String> tried = new HashSet<>();
+    List<Step> lastSteps = List.of();
+    private BlockPos home;
     int amount = 16;
     private float exhaustion;
-    private final Deque<BlockPos> plan = new ArrayDeque<>();
+    private final Deque<BlockPos> spots = new ArrayDeque<>(); // что копать или куда идти
+    private final Deque<Builds.Part> site = new ArrayDeque<>();
+    private final List<Builds.Part> unfinished = new ArrayList<>();
+    private List<Builds.Part> saved;
+    private Task savedTask;
+    private boolean prepared, supplied, stalled, armorOff;
+    private BlockPos lastPos, breaking;
+    private LivingEntity focus;
+    private int draw, dancing, cooldown;
     final SimpleContainer inv = new SimpleContainer(27);
     private final Set<BlockPos> skipped = new HashSet<>();
     private BlockPos target;
@@ -121,9 +144,44 @@ public class Companion extends PathfinderMob {
     }
 
     void assign(ServerPlayer p, Task t) {
+        run(p, List.of(new Step(t, amount)));
+    }
+
+    void run(ServerPlayer p, List<Step> steps) {
         queue.clear();
-        toolTried = false;
-        start(p, new Step(t, amount));
+        tried.clear();
+        supplied = false;
+        queue.addAll(steps);
+        lastSteps = List.copyOf(steps);
+        start(p, queue.poll());
+    }
+
+    void rememberHome(ServerPlayer p) {
+        home = p.blockPosition();
+        AiCompanion.say(p, "ok", "Запомнила это место.");
+    }
+
+    void goHome(ServerPlayer p) {
+        if (home == null) {
+            AiCompanion.say(p, "ok", "Я ещё не знаю, где дом. Скажи: запомни это место.");
+            return;
+        }
+        queue.clear();
+        reset();
+        stay = true;
+        teleportTo(home.getX() + 0.5, home.getY(), home.getZ() + 0.5);
+        AiCompanion.say(p, "ok", "Иду домой.");
+    }
+
+    int count(String ids) {
+        int total = 0;
+        for (String id : ids.split(",")) total += inv.countItem(BuiltInRegistries.ITEM.get(ResourceLocation.parse(id)));
+        return total;
+    }
+
+    private void done(ServerPlayer p, String text) {
+        AiCompanion.say(p, "ok", text);
+        finish(p, "");
     }
 
     private void start(ServerPlayer p, Step step) {
@@ -132,26 +190,57 @@ public class Companion extends PathfinderMob {
         amount = step.count();
         stay = t.arg().equals("stay");
         switch (t.arg()) {
-            case "follow" -> AiCompanion.say(p, "ok", "Уже иду!");
-            case "stay" -> AiCompanion.say(p, "ok", "Хорошо, жду тебя здесь.");
+            case "follow" -> done(p, AiCompanion.pick("Уже иду!", "Бегу за тобой!", "Иду-иду!", "Я рядом, пошли!"));
+            case "stay" -> AiCompanion.say(p, "ok", AiCompanion.pick("Хорошо, жду тебя здесь.", "Стою и жду.", "Ладно, никуда не ухожу."));
             case "stop" -> {
                 queue.clear();
                 AiCompanion.say(p, "ok", "Всё, остановилась.");
             }
-            default -> {
-                if (t.kind() == Task.Kind.CHAIN) {
-                    String[] parts = t.arg().split(",");
-                    for (int i = parts.length - 1; i >= 0; i--) {
-                        String[] f = parts[i].split("=");
-                        Task next = f[0].startsWith("@") ? Task.craft("minecraft:" + f[0].substring(1), 3) : Task.byTitle(f[0]);
-                        queue.addFirst(new Step(next, Integer.parseInt(f[1])));
+            case "come" -> {
+                teleportTo(p.getX(), p.getY(), p.getZ());
+                done(p, "Бегу к тебе!");
+            }
+            case "jump" -> {
+                getJumpControl().jump();
+                done(p, "Оп!");
+            }
+            case "dance" -> {
+                dancing = 100;
+                done(p, "Танцую!");
+            }
+            case "eat" -> done(p, snack() ? "Вкусно!" : "У меня нет еды.");
+            case "armor_on" -> {
+                armorOff = false;
+                wearArmor();
+                done(p, "Надела броню.");
+            }
+            case "armor_off" -> {
+                armorOff = true;
+                for (EquipmentSlot slot : EquipmentSlot.values()) {
+                    if (slot.isArmor() && !getItemBySlot(slot).isEmpty()) {
+                        store(getItemBySlot(slot).copy());
+                        setItemSlot(slot, ItemStack.EMPTY);
                     }
-                    start(p, queue.poll());
+                }
+                done(p, "Сняла броню.");
+            }
+            case "resume" -> {
+                if (saved == null) {
+                    done(p, "Нечего достраивать.");
                     return;
                 }
+                task = savedTask;
+                site.addAll(saved);
+                saved = null;
+            }
+            default -> {
                 task = t;
-                if (t.kind() == Task.Kind.BUILD) blueprint(p, t);
-                AiCompanion.say(p, "ok", "Уже делаю: " + t.title() + ".");
+                if (t.kind() == Task.Kind.BUILD) {
+                    Direction f = p.getDirection();
+                    site.addAll(Builds.parts(t.arg(), p.blockPosition().relative(f, 3), f));
+                }
+                if (t.kind() == Task.Kind.DIG) planDig(p, t.arg());
+                if (t.kind() != Task.Kind.CMD) AiCompanion.say(p, "ok", AiCompanion.pick("Уже делаю: ", "Хорошо, занимаюсь: ", "Сейчас всё будет: ", "Поняла, берусь: ") + t.title() + ".");
             }
         }
     }
@@ -161,16 +250,25 @@ public class Companion extends PathfinderMob {
         task = null;
         done = 0;
         skipped.clear();
-        plan.clear();
+        spots.clear();
+        site.clear();
+        unfinished.clear();
         needTool = false;
+        prepared = false;
+        focus = null;
         getNavigation().stop();
     }
 
+    private void clearProgress() {
+        if (breaking != null) level().destroyBlockProgress(getId(), breaking, -1);
+        breaking = null;
+        progress = 0;
+    }
+
     private void clearTarget() {
-        if (target != null) level().destroyBlockProgress(getId(), target, -1);
+        clearProgress();
         target = null;
         prey = null;
-        progress = 0;
         timer = 0;
     }
 
@@ -203,32 +301,79 @@ public class Companion extends PathfinderMob {
             getLookControl().setLookAt(p);
             return;
         }
-        setSprinting(food() > 6 && task == null && distanceTo(p) > 8);
-        boolean hunting = task != null && task.kind() == Task.Kind.KILL;
-        LivingEntity enemy = hunting ? victim() : null;
-        if (enemy == null) enemy = nearestEnemy(6, false);
-        if (enemy != null) {
-            if (fight(enemy) && hunting && ++done >= amount) finish(p, "Всех победила!");
+        if (tickCount % 100 == 0) care(p);
+        if (dancing > 0) {
+            dancing--;
+            action = 5;
+            setYRot(getYRot() + 18);
+            setYBodyRot(getYRot());
+            if (dancing % 20 == 0) getJumpControl().jump();
             return;
         }
+        setSprinting(food() > 6 && task == null && distanceTo(p) > 8);
+        boolean hunting = task != null && task.kind() == Task.Kind.KILL;
+        if (focus != null && !focus.isAlive()) {
+            focus = null;
+            if (hunting && ++done >= amount) {
+                finish(p, "Всех победила!");
+                return;
+            }
+        }
+        LivingEntity enemy = hunting ? victim() : null;
+        if (enemy == null) enemy = nearestEnemy(hasBow() ? 16 : 7, false);
+        LivingEntity attacker = p.getLastHurtByMob();
+        if (enemy == null && attacker != null && attacker != this && attacker.isAlive()
+                && !(attacker instanceof Player) && distanceTo(attacker) < 16) enemy = attacker;
+        if (enemy != null) {
+            focus = enemy;
+            fight(enemy);
+            return;
+        }
+        draw = 0;
         if (task == null) {
-            if (!stay && distanceTo(p) > 3) go(p);
-            else {
+            if (!stay && distanceTo(p) > 3) {
+                go(p);
+                // застряла в яме или за стеной — переносится к хозяину
+                if (tickCount % 60 == 0) {
+                    if (blockPosition().equals(lastPos) && distanceTo(p) > 7 && p.onGround()) teleportTo(p.getX(), p.getY(), p.getZ());
+                    lastPos = blockPosition();
+                }
+            } else {
                 getNavigation().stop();
                 if (distanceTo(p) < 8) getLookControl().setLookAt(p);
             }
             return;
         }
-        if (!task.arg().equals("give") && tickCount % 10 == 0) pickUp(1.5);
+        if (!task.arg().startsWith("give") && tickCount % 10 == 0) pickUp(1.5);
         switch (task.kind()) {
             case BUILD -> build(p);
             case KILL -> finish(p, "Таких врагов рядом нет.");
             case HUNT -> hunt(p);
             case MINE -> mine(p);
             case CRAFT -> craft(p);
-            case CMD -> {
-                if (task.arg().equals("collect")) collect(p);
-                else give(p);
+            case DIG -> digging(p);
+            case CMD -> command(p);
+        }
+    }
+
+    // заботится о хозяине
+    private void care(ServerPlayer p) {
+        if (cooldown > 0) {
+            cooldown--;
+            return;
+        }
+        long time = level().getDayTime() % 24000;
+        if (time > 12500 && time < 12700) {
+            cooldown = 20;
+            AiCompanion.say(p, "ok", "Уже темнеет, будь осторожен.");
+        } else if (p.getHealth() < 8 && distanceTo(p) < 8) {
+            for (int i = 0; i < inv.getContainerSize(); i++) {
+                if (inv.getItem(i).has(DataComponents.FOOD)) {
+                    spawnAtLocation(inv.removeItem(i, 1));
+                    cooldown = 8;
+                    AiCompanion.say(p, "ok", "Держи, поешь!");
+                    return;
+                }
             }
         }
     }
@@ -241,6 +386,43 @@ public class Companion extends PathfinderMob {
 
     private static boolean isType(Entity e, String id) {
         return id.isEmpty() || BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath().equals(id);
+    }
+
+    private static int rank(ItemStack s) {
+        if (s.isEmpty()) return 0;
+        String id = path(s);
+        String[] order = {"leather", "golden", "chainmail", "iron", "diamond", "netherite"};
+        for (int i = 0; i < order.length; i++) if (id.startsWith(order[i])) return i + 1;
+        return 1;
+    }
+
+    private static String path(ItemStack s) {
+        return BuiltInRegistries.ITEM.getKey(s.getItem()).getPath();
+    }
+
+    private void wearArmor() {
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            ItemStack s = inv.getItem(i);
+            if (s.getItem() instanceof ArmorItem armor && rank(s) > rank(getItemBySlot(armor.getEquipmentSlot()))) {
+                ItemStack old = getItemBySlot(armor.getEquipmentSlot());
+                setItemSlot(armor.getEquipmentSlot(), s);
+                inv.setItem(i, old);
+            }
+        }
+    }
+
+    private boolean snack() {
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            ItemStack s = inv.getItem(i);
+            FoodProperties props = s.get(DataComponents.FOOD);
+            if (props != null && (food() < 20 || getHealth() < getMaxHealth())) {
+                entityData.set(FOOD, Math.min(20, food() + props.nutrition()));
+                heal(props.nutrition() / 2f);
+                s.shrink(1);
+                return true;
+            }
+        }
+        return false;
     }
 
     // голод, еда и регенерация как у игрока
@@ -259,18 +441,9 @@ public class Companion extends PathfinderMob {
             exhaustion -= 4;
             food = Math.max(0, food - 1);
         }
-        if (food <= 16) {
-            for (int i = 0; i < inv.getContainerSize(); i++) {
-                ItemStack s = inv.getItem(i);
-                FoodProperties props = s.get(DataComponents.FOOD);
-                if (props != null) {
-                    food = Math.min(20, food + props.nutrition());
-                    s.shrink(1);
-                    break;
-                }
-            }
-        }
         entityData.set(FOOD, food);
+        if (food <= 16 || getHealth() < 12) snack();
+        if (!armorOff) wearArmor();
         for (Monster m : level().getEntitiesOfClass(Monster.class, getBoundingBox().inflate(10))) {
             if (!(m instanceof NeutralMob) && m.getTarget() == null && m.hasLineOfSight(this)) m.setTarget(this);
         }
@@ -278,24 +451,49 @@ public class Companion extends PathfinderMob {
 
     private LivingEntity nearestEnemy(double range, boolean ordered) {
         return level().getEntitiesOfClass(Monster.class, getBoundingBox().inflate(range), m -> m.isAlive()
-                        && hasLineOfSight(m) && (ordered || (!(m instanceof NeutralMob) && !(m instanceof Creeper))))
+                        && hasLineOfSight(m) && (ordered || (!(m instanceof NeutralMob) && (hasBow() || !(m instanceof Creeper)))))
                 .stream().min(Comparator.comparingDouble(this::distanceToSqr)).orElse(null);
     }
 
-    private boolean fight(LivingEntity enemy) {
-        getLookControl().setLookAt(enemy);
-        if (distanceTo(enemy) <= 3) action = 2;
-        if (distanceTo(enemy) > 3 || !hasLineOfSight(enemy)) {
+    private boolean has(java.util.function.Predicate<ItemStack> test) {
+        if (test.test(getMainHandItem())) return true;
+        for (int i = 0; i < inv.getContainerSize(); i++) if (test.test(inv.getItem(i))) return true;
+        return false;
+    }
+
+    private boolean hasBow() {
+        return has(s -> s.is(Items.BOW)) && inv.countItem(Items.ARROW) > 0;
+    }
+
+    private void fight(LivingEntity enemy) {
+        getLookControl().setLookAt(enemy, 30, 30);
+        double distance = distanceTo(enemy);
+        if (hasBow() && (distance > 5 || enemy instanceof Creeper) && hasLineOfSight(enemy)) {
+            getNavigation().stop();
+            equip(s -> s.is(Items.BOW) ? 100f : 0f);
+            action = 4;
+            if (++draw >= 22) {
+                draw = 0;
+                Arrow arrow = new Arrow(level(), this, new ItemStack(Items.ARROW), getMainHandItem().copy());
+                double dx = enemy.getX() - getX(), dz = enemy.getZ() - getZ();
+                double dy = enemy.getY(0.33) - arrow.getY();
+                arrow.shoot(dx, dy + Math.sqrt(dx * dx + dz * dz) * 0.2, dz, 1.8f, 2);
+                level().addFreshEntity(arrow);
+                inv.removeItemType(Items.ARROW, 1);
+            }
+            return;
+        }
+        draw = 0;
+        if (distance <= 3) action = 2;
+        if (distance > 3 || !hasLineOfSight(enemy)) {
             go(enemy);
         } else if (tickCount % 13 == 0) {
-            equip(s -> s.getItem() instanceof SwordItem ? 2f : s.getItem() instanceof AxeItem ? 1f : 0f);
+            equip(s -> path(s).endsWith("_sword") ? 20f + rank(s) : path(s).endsWith("_axe") ? 10f + rank(s) : 0f);
             swing(InteractionHand.MAIN_HAND);
             doHurtTarget(enemy);
             exhaustion += 0.1f;
             getMainHandItem().hurtAndBreak(1, this, EquipmentSlot.MAINHAND);
-            return !enemy.isAlive();
         }
-        return false;
     }
 
     // кладёт в руку лучший по оценке предмет
@@ -339,67 +537,84 @@ public class Companion extends PathfinderMob {
         return false;
     }
 
-    private void mine(ServerPlayer p) {
-        ServerLevel level = (ServerLevel) level();
-        if (done >= amount) {
-            finish(p, "Готово! " + task.title() + ": " + done + ".");
-            return;
+    private boolean solid(BlockPos pos) {
+        return !level().getBlockState(pos).getCollisionShape(level(), pos).isEmpty();
+    }
+
+    // природные блоки можно убирать, чужие постройки нельзя
+    private boolean natural(BlockPos pos) {
+        BlockState s = level().getBlockState(pos);
+        if (s.hasBlockEntity() || s.getDestroySpeed(level(), pos) < 0) return false;
+        for (Direction d : Direction.values()) {
+            if (level().getFluidState(pos.relative(d)).is(FluidTags.LAVA)) return false;
         }
-        if (target == null) {
-            if (tickCount % 10 != 0) return;
-            BlockPos c = blockPosition();
-            target = BlockPos.findClosestMatch(c, 20, 10, pos -> !pos.equals(c.below()) && !skipped.contains(pos)
-                    && wanted(pos, task) && exposed(pos)).map(BlockPos::immutable).orElse(null);
-            if (target == null) {
-                if (needTool && !toolTried) {
-                    // сначала делает кирку, потом возвращается к добыче
-                    toolTried = true;
-                    queue.addFirst(new Step(task, amount - done));
-                    queue.addFirst(new Step(Task.craft("minecraft:iron_pickaxe,minecraft:stone_pickaxe,minecraft:wooden_pickaxe", 2), 1));
-                    finish(p, "Сначала добуду материалы, подожди немножко.");
-                } else {
-                    finish(p, needTool ? "Мне нужен инструмент получше." : "Больше не вижу такого рядом.");
-                }
-            }
-            return;
+        return s.is(BlockTags.STONE_ORE_REPLACEABLES) || s.is(BlockTags.DEEPSLATE_ORE_REPLACEABLES)
+                || s.is(BlockTags.DIRT) || s.is(BlockTags.SAND) || s.is(BlockTags.LEAVES) || s.is(BlockTags.BASE_STONE_NETHER)
+                || s.is(Tags.Blocks.ORES) || s.is(Blocks.GRAVEL) || s.is(Blocks.CLAY) || s.is(Blocks.SANDSTONE)
+                || s.is(Blocks.END_STONE) || s.is(Blocks.SNOW) || s.is(Blocks.SNOW_BLOCK) || s.canBeReplaced();
+    }
+
+    // один шаг прокопа к цели: возвращает мешающий блок или идёт вперёд
+    private BlockPos tunnel(BlockPos goal) {
+        BlockPos feet = blockPosition();
+        int dx = goal.getX() - feet.getX(), dz = goal.getZ() - feet.getZ(), dy = goal.getY() - feet.getY();
+        if (dx == 0 && dz == 0) {
+            BlockPos pos = dy < 0 ? feet.below() : feet.above(2);
+            return solid(pos) ? pos : null;
         }
-        if (!wanted(target, task)) {
-            clearTarget();
-            return;
-        }
-        // рука достаёт на 4.5 блока и не проходит сквозь стены
-        BlockPos dig = target;
-        var hit = level.clip(new ClipContext(getEyePosition(), Vec3.atCenterOf(target),
+        Direction d = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? Direction.EAST : Direction.WEST)
+                : (dz > 0 ? Direction.SOUTH : Direction.NORTH);
+        BlockPos front = feet.relative(d);
+        List<BlockPos> need = dy < 0 ? List.of(front.above(), front, front.below())
+                : dy > 1 ? List.of(feet.above(2), front.above(2), front.above()) : List.of(front.above(), front);
+        for (BlockPos pos : need) if (solid(pos)) return pos;
+        BlockPos next = dy < 0 ? front.below() : dy > 1 ? front.above() : front;
+        getMoveControl().setWantedPosition(next.getX() + 0.5, next.getY(), next.getZ() + 0.5, 1);
+        return null;
+    }
+
+    // подходит к блоку; возвращает то, что сейчас нужно ломать
+    private BlockPos approach(BlockPos goal) {
+        var hit = level().clip(new ClipContext(getEyePosition(), Vec3.atCenterOf(goal),
                 ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, this));
-        if (hit.getType() == HitResult.Type.BLOCK && !hit.getBlockPos().equals(target)) dig = hit.getBlockPos();
-        BlockState state = level.getBlockState(dig);
-        if (getEyePosition().distanceTo(Vec3.atCenterOf(dig)) > 4.5
-                || (!dig.equals(target) && !state.is(BlockTags.LEAVES))) {
-            if (tickCount % 10 == 0) getNavigation().moveTo(target.getX() + 0.5, target.getY(), target.getZ() + 0.5, 1.15);
-            if (++timer > 200) {
-                skipped.add(target);
-                clearTarget();
-            }
-            return;
+        BlockPos dig = hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos() : goal;
+        if (getEyePosition().distanceTo(Vec3.atCenterOf(dig)) <= 4.5 && (dig.equals(goal) || natural(dig))) {
+            getNavigation().stop();
+            return dig;
+        }
+        if (tickCount % 20 == 0) {
+            stalled = blockPosition().equals(lastPos);
+            lastPos = blockPosition();
+        }
+        if (!stalled) {
+            if (tickCount % 10 == 0) getNavigation().moveTo(goal.getX() + 0.5, goal.getY(), goal.getZ() + 0.5, 1.15);
+            return null;
         }
         getNavigation().stop();
-        getLookControl().setLookAt(Vec3.atCenterOf(dig));
+        BlockPos obstacle = tunnel(goal);
+        return obstacle != null && natural(obstacle) ? obstacle : null;
+    }
+
+    // 1 блок сломан, 0 ещё ломает, -1 нечем
+    private int breakStep(BlockPos pos) {
+        ServerLevel level = (ServerLevel) level();
+        if (!pos.equals(breaking)) {
+            clearProgress();
+            breaking = pos;
+        }
+        BlockState state = level.getBlockState(pos);
+        getLookControl().setLookAt(Vec3.atCenterOf(pos));
         equip(s -> (s.isCorrectToolForDrops(state) ? 100 : 0) + s.getDestroySpeed(state));
         ItemStack tool = getMainHandItem();
-        float hardness = state.getDestroySpeed(level, dig);
-        if (hardness < 0 || (state.requiresCorrectToolForDrops() && !tool.isCorrectToolForDrops(state))) {
-            needTool = true;
-            skipped.add(target);
-            clearTarget();
-            return;
-        }
+        float hardness = state.getDestroySpeed(level, pos);
+        if (hardness < 0 || (state.requiresCorrectToolForDrops() && !tool.isCorrectToolForDrops(state))) return -1;
         action = 1;
         if (tickCount % 5 == 0) swing(InteractionHand.MAIN_HAND);
         progress += hardness == 0 ? 1 : tool.getDestroySpeed(state) / hardness / 30;
-        level.destroyBlockProgress(getId(), dig, (int) Math.min(9, progress * 10));
-        if (progress < 1) return;
+        level.destroyBlockProgress(getId(), pos, (int) Math.min(9, progress * 10));
+        if (progress < 1) return 0;
 
-        List<ItemStack> drops = Block.getDrops(state, level, dig, null, this, tool);
+        List<ItemStack> drops = Block.getDrops(state, level, pos, null, this, tool);
         if (state.getBlock() instanceof CropBlock crop) {
             for (ItemStack drop : drops) {
                 if (drop.is(crop.asItem())) {
@@ -407,89 +622,408 @@ public class Companion extends PathfinderMob {
                     break;
                 }
             }
-            level.setBlockAndUpdate(dig, crop.getStateForAge(0));
+            level.setBlockAndUpdate(pos, crop.getStateForAge(0));
         } else {
-            level.destroyBlock(dig, false, this);
+            level.destroyBlock(pos, false, this);
         }
-        for (ItemStack drop : drops) {
-            ItemStack rest = inv.addItem(drop);
-            if (!rest.isEmpty()) spawnAtLocation(rest);
-        }
+        for (ItemStack drop : drops) store(drop);
         if (hardness > 0) tool.hurtAndBreak(1, this, EquipmentSlot.MAINHAND);
         exhaustion += 0.005f;
-        level.destroyBlockProgress(getId(), dig, -1);
-        progress = 0;
-        if (dig.equals(target)) {
+        clearProgress();
+        return 1;
+    }
+
+    private void store(ItemStack stack) {
+        ItemStack rest = inv.addItem(stack);
+        if (!rest.isEmpty()) spawnAtLocation(rest);
+    }
+
+    private static String toolFor(String arg) {
+        if (arg.contains("log") || arg.contains("stem")) return "axe";
+        if (arg.contains("ore") || arg.contains("debris") || Set.of("stone", "cobblestone", "deepslate", "andesite", "diorite",
+                "granite", "tuff", "calcite", "sandstone", "#terracotta", "obsidian", "netherrack", "basalt", "blackstone",
+                "end_stone", "mossy_cobblestone", "amethyst_cluster", "tunnel", "stairs", "room").contains(arg)) return "pickaxe";
+        if (arg.contains("dirt") || arg.contains("sand") || arg.equals("gravel") || arg.equals("clay")
+                || arg.equals("pit") || arg.equals("flat")) return "shovel";
+        return null;
+    }
+
+    // делает инструмент перед работой; false — сначала пошла за материалами
+    private boolean ensureTool(ServerPlayer p) {
+        String tool = toolFor(task.arg());
+        if (tool == null || has(s -> path(s).endsWith("_" + tool))) return true;
+        for (String tier : new String[]{"diamond", "iron", "stone", "wooden"}) {
+            var item = BuiltInRegistries.ITEM.get(ResourceLocation.withDefaultNamespace(tier + "_" + tool));
+            if (tryCraft(item, 1)) {
+                AiCompanion.say(p, "ok", "Сделала инструмент.", item.getDescription());
+                return true;
+            }
+        }
+        if (!tried.add(tool)) return true;
+        queue.addFirst(new Step(task, amount));
+        queue.addFirst(new Step(Task.craft("minecraft:stone_" + tool + ",minecraft:wooden_" + tool, 3), 1));
+        queue.addFirst(new Step(Task.byTitle("Любое дерево"), 4));
+        finish(p, "Сначала сделаю инструмент.");
+        return false;
+    }
+
+    private BlockPos search(boolean onlyOpen) {
+        BlockPos c = blockPosition();
+        return BlockPos.findClosestMatch(c, onlyOpen ? 24 : 16, 12, pos -> !pos.equals(c.below()) && !skipped.contains(pos)
+                && wanted(pos, task) && (onlyOpen ? exposed(pos) : natural(pos))).map(BlockPos::immutable).orElse(null);
+    }
+
+    private void mine(ServerPlayer p) {
+        if (done >= amount) {
+            finish(p, AiCompanion.pick("Готово! ", "Сделано! ", "Всё, закончила! ") + task.title() + ": " + done + ".");
+            return;
+        }
+        if (!prepared) {
+            prepared = true;
+            if (!ensureTool(p)) return;
+        }
+        if (target == null) {
+            if (tickCount % 10 != 0) return;
+            target = search(true);
+            // открытых нет — копает к скрытым
+            if (target == null && ("pickaxe".equals(toolFor(task.arg())) || "shovel".equals(toolFor(task.arg()))))
+                target = search(false);
+            if (target == null) {
+                if (needTool && tried.add("upgrade")) {
+                    queue.addFirst(new Step(task, amount - done));
+                    queue.addFirst(new Step(Task.craft("minecraft:iron_pickaxe,minecraft:stone_pickaxe", 3), 1));
+                    finish(p, "Сначала сделаю инструмент.");
+                } else {
+                    finish(p, needTool ? "Мне нужен инструмент получше." : "Больше не вижу такого рядом.");
+                }
+            }
+            return;
+        }
+        if (!wanted(target, task) || ++timer > 700) {
+            skipped.add(target);
+            clearTarget();
+            return;
+        }
+        BlockPos dig = approach(target);
+        if (dig == null) return;
+        int result = breakStep(dig);
+        if (result == -1) {
+            needTool = true;
+            skipped.add(target);
+            clearTarget();
+        } else if (result == 1 && dig.equals(target)) {
             done++;
             clearTarget();
         }
     }
 
-    private void blueprint(ServerPlayer p, Task t) {
-        Direction forward = p.getDirection(), right = forward.getClockWise();
-        BlockPos start = p.blockPosition().relative(forward, 2);
-        String[] f = t.arg().split(",");
-        String shape = f[0];
-        int width = Integer.parseInt(f[1]), height = Integer.parseInt(f[2]), depth = Integer.parseInt(f[3]);
-        int half = width / 2;
-        for (int y = 0; y < (shape.equals("stairs") ? depth : height); y++) {
-            for (int z = 0; z < depth; z++) {
-                for (int x = -half; x <= half; x++) {
-                    boolean edge = Math.abs(x) == half || z == 0 || z == depth - 1;
-                    boolean door = (shape.equals("house") || (shape.equals("ring") && height > 1)) && x == 0 && z == 0 && y < 2;
-                    boolean place = switch (shape) {
-                        case "house" -> !door && (edge || y == height - 1);
-                        case "ring" -> !door && edge;
-                        case "stairs" -> y == z;
-                        case "pyramid" -> Math.abs(x) <= half - y && z >= y && z < depth - y;
-                        default -> true;
-                    };
-                    if (place) plan.add(start.relative(forward, z).relative(right, x)
-                            .above(shape.equals("floor") ? -1 : y));
-                }
+    private void planDig(ServerPlayer p, String shape) {
+        Direction f = p.getDirection(), r = f.getClockWise();
+        BlockPos o = p.blockPosition();
+        switch (shape) {
+            case "tunnel" -> {
+                for (int z = 1; z <= 20; z++) for (int y = 1; y >= 0; y--) spots.add(o.relative(f, z).above(y));
             }
+            case "stairs" -> {
+                for (int z = 1; z <= 16; z++) for (int y = 2; y >= 0; y--) spots.add(o.relative(f, z).above(y - z));
+            }
+            case "pit", "room", "flat" -> {
+                int half = shape.equals("flat") ? 4 : 2, depth = shape.equals("flat") ? 9 : 5;
+                int top = shape.equals("pit") ? -1 : shape.equals("room") ? 2 : 3, bottom = shape.equals("pit") ? -4 : 0;
+                for (int y = top; y >= bottom; y--)
+                    for (int z = 1; z <= depth; z++)
+                        for (int x = -half; x <= half; x++) spots.add(o.relative(f, z).relative(r, x).above(y));
+            }
+            default -> {}
         }
     }
 
-    private void build(ServerPlayer p) {
-        BlockPos pos = plan.peek();
+    private void digging(ServerPlayer p) {
+        if (!prepared) {
+            prepared = true;
+            var keep = new ArrayList<>(spots);
+            if (!ensureTool(p)) return;
+            if (spots.isEmpty()) spots.addAll(keep);
+        }
+        BlockPos pos = spots.peek();
+        for (int i = 0; i < 40 && pos != null && (!solid(pos) || !natural(pos)); i++) {
+            spots.poll();
+            pos = spots.peek();
+            timer = 0;
+        }
         if (pos == null) {
-            finish(p, "Я всё построила! Тебе нравится?");
+            finish(p, "Выкопала!");
             return;
         }
-        if (!level().getBlockState(pos).canBeReplaced()) {
-            plan.poll();
+        if (++timer > 500) {
+            spots.poll();
+            timer = 0;
             return;
         }
-        if (getEyePosition().distanceTo(Vec3.atCenterOf(pos)) > 4.5 && ++timer < 100) {
-            if (tickCount % 10 == 0) getNavigation().moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 1.15);
-            return;
+        BlockPos dig = approach(pos);
+        if (dig == null) return;
+        int result = breakStep(dig);
+        if (result == -1 || (result == 1 && dig.equals(pos))) {
+            spots.poll();
+            if (result == 1) done++;
+            timer = 0;
         }
-        getLookControl().setLookAt(Vec3.atCenterOf(pos));
-        action = 3;
-        if (tickCount % 6 != 0) return;
-        for (int i = 0; i < inv.getContainerSize(); i++) {
-            ItemStack s = inv.getItem(i);
-            if (s.getItem() instanceof BlockItem item) {
-                BlockState state = item.getBlock().defaultBlockState();
-                if (!state.hasBlockEntity() && state.isCollisionShapeFullBlock(level(), pos)) {
-                    swing(InteractionHand.MAIN_HAND);
-                    level().setBlockAndUpdate(pos, state);
-                    s.shrink(1);
-                    plan.poll();
-                    timer = 0;
-                    done++;
+    }
+
+    // перед стройкой добывает и крафтит всё, чего не хватает
+    private boolean supply() {
+        ServerLevel level = (ServerLevel) level();
+        List<Step> steps = new ArrayList<>();
+        Builds.materials(site).forEach((item, need) -> {
+            int lack = need - inv.countItem(item);
+            if (lack <= 0 || item == Items.WATER_BUCKET) return;
+            if (Crafting.hasRecipe(level, item)) {
+                steps.add(new Step(Task.craft(BuiltInRegistries.ITEM.getKey(item).toString(), 6), lack));
+            } else {
+                Task gather = Crafting.gatherFor(item);
+                if (gather != null) steps.add(new Step(gather, lack));
+            }
+        });
+        if (steps.isEmpty()) return false;
+        steps.add(new Step(Task.byTitle("Достроить"), 1));
+        saved = new ArrayList<>(site);
+        savedTask = task;
+        for (int i = steps.size() - 1; i >= 0; i--) queue.addFirst(steps.get(i));
+        return true;
+    }
+
+    private void build(ServerPlayer p) {
+        ServerLevel level = (ServerLevel) level();
+        boolean free = p.isCreative();
+        if (!prepared) {
+            prepared = true;
+            if (!free && !supplied) {
+                supplied = true;
+                if (supply()) {
+                    finish(p, "Сначала добуду материалы, подожди немножко.");
                     return;
                 }
             }
         }
-        finish(p, "У меня кончились блоки.");
+        for (int n = 0; n < 60; n++) {
+            Builds.Part part = site.peek();
+            if (part == null) {
+                if (unfinished.isEmpty()) {
+                    finish(p, "Готово! Я всё построила.");
+                } else {
+                    saved = new ArrayList<>(unfinished);
+                    savedTask = task;
+                    finish(p, "Построила, что смогла. Не хватило материалов, скажи достроить.");
+                }
+                return;
+            }
+            BlockPos pos = part.pos();
+            BlockState want = part.state(), now = level.getBlockState(pos);
+            boolean blocked = !now.canBeReplaced() && !natural(pos);
+            if (now.getBlock() == want.getBlock() || blocked || (want.isAir() && now.isAir())) {
+                site.poll();
+                continue;
+            }
+            if (getEyePosition().distanceTo(Vec3.atCenterOf(pos)) > 4.5 && ++timer < 50) {
+                if (tickCount % 10 == 0) getNavigation().moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 1.2);
+                return;
+            }
+            getLookControl().setLookAt(Vec3.atCenterOf(pos));
+            action = 3;
+            if (tickCount % 3 != 0) return;
+            swing(InteractionHand.MAIN_HAND);
+            if (!now.isAir() && !now.canBeReplaced()) {
+                for (ItemStack drop : Block.getDrops(now, level, pos, null, this, getMainHandItem())) store(drop);
+                level.destroyBlock(pos, false, this);
+            }
+            var item = Builds.item(want);
+            if (want.isAir()) {
+                level.setBlockAndUpdate(pos, want);
+            } else {
+                if (!free && item != null) {
+                    if (inv.countItem(item) == 0 && !tryCraft(item, 1)) {
+                        unfinished.add(part);
+                        site.poll();
+                        continue;
+                    }
+                    if (item != Items.WATER_BUCKET && item != Items.FLINT_AND_STEEL) inv.removeItemType(item, 1);
+                }
+                putBlock(pos, want);
+                done++;
+            }
+            site.poll();
+            timer = 0;
+            return;
+        }
+    }
+
+    // двери и кровати ставятся сразу обеими половинами
+    private void putBlock(BlockPos pos, BlockState state) {
+        Block block = state.getBlock();
+        if (block instanceof IronBarsBlock || block instanceof FenceBlock || block instanceof StairBlock)
+            state = Block.updateFromNeighbourShapes(state, level(), pos);
+        if (block instanceof DoorBlock && state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.LOWER) {
+            level().setBlock(pos, state, 18);
+            level().setBlock(pos.above(), state.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER), 3);
+        } else if (block instanceof BedBlock && state.getValue(BlockStateProperties.BED_PART) == BedPart.FOOT) {
+            level().setBlock(pos, state, 18);
+            level().setBlock(pos.relative(state.getValue(BlockStateProperties.HORIZONTAL_FACING)),
+                    state.setValue(BlockStateProperties.BED_PART, BedPart.HEAD), 3);
+        } else {
+            level().setBlock(pos, state, 3);
+        }
+    }
+
+    private void command(ServerPlayer p) {
+        String arg = task.arg();
+        if (arg.equals("collect")) collect(p);
+        else if (arg.equals("give")) give(p);
+        else if (arg.startsWith("give:") || arg.startsWith("equip:") || arg.startsWith("place:")) useItem(p, arg);
+        else if (arg.equals("torches") || arg.equals("plant")) visit(p, arg.equals("torches"));
+        else if (arg.equals("store")) unload(p);
+        else finish(p, "");
+    }
+
+    // "дай", "возьми", "поставь": первый подходящий предмет из списка
+    private void useItem(ServerPlayer p, String arg) {
+        String[] ids = arg.substring(arg.indexOf(':') + 1).split(",");
+        net.minecraft.world.item.Item item = null;
+        for (String id : ids) {
+            var candidate = BuiltInRegistries.ITEM.get(ResourceLocation.parse(id));
+            if (has(s -> s.is(candidate))) {
+                item = candidate;
+                break;
+            }
+        }
+        for (int i = 0; item == null && i < ids.length; i++) {
+            var candidate = BuiltInRegistries.ITEM.get(ResourceLocation.parse(ids[i]));
+            if (tryCraft(candidate, 1)) item = candidate;
+        }
+        if (item == null) {
+            finish(p, "У меня этого нет.");
+            return;
+        }
+        var found = item;
+        if (arg.startsWith("equip:")) {
+            if (found instanceof ArmorItem armor) {
+                ItemStack old = getItemBySlot(armor.getEquipmentSlot());
+                setItemSlot(armor.getEquipmentSlot(), inv.removeItemType(found, 1));
+                store(old);
+            } else {
+                equip(s -> s.is(found) ? 1000f : 0f);
+            }
+            finish(p, "Готово!");
+            return;
+        }
+        if (distanceTo(p) > 4) {
+            go(p);
+            return;
+        }
+        if (arg.startsWith("give:")) {
+            ItemStack out = inv.removeItemType(found, amount);
+            if (out.isEmpty() && getMainHandItem().is(found)) out = getMainHandItem().split(amount);
+            spawnAtLocation(out);
+            finish(p, "Держи.");
+            return;
+        }
+        if (found instanceof BlockItem blockItem) {
+            BlockPos front = p.blockPosition().relative(p.getDirection(), 2);
+            BlockPos pos = BlockPos.findClosestMatch(front, 3, 2, at -> !at.equals(p.blockPosition())
+                    && !at.equals(blockPosition()) && level().getBlockState(at).canBeReplaced() && solid(at.below())).orElse(null);
+            if (pos != null) {
+                swing(InteractionHand.MAIN_HAND);
+                putBlock(pos, blockItem.getBlock().defaultBlockState());
+                inv.removeItemType(found, 1);
+                finish(p, "Поставила!");
+                return;
+            }
+        }
+        finish(p, "У меня этого нет.");
+    }
+
+    // расставляет факелы или сажает семена по точкам вокруг
+    private void visit(ServerPlayer p, boolean torches) {
+        if (!prepared) {
+            prepared = true;
+            BlockPos c = blockPosition();
+            if (torches) {
+                if (inv.countItem(Items.TORCH) < 8) tryCraft(Items.TORCH, 16);
+                for (int x = -10; x <= 10; x += 5) {
+                    for (int z = -10; z <= 10; z += 5) {
+                        for (int y = 4; y >= -4; y--) {
+                            BlockPos at = c.offset(x, y, z);
+                            if (level().getBlockState(at).isAir() && solid(at.below())) {
+                                spots.add(at);
+                                break;
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (BlockPos at : BlockPos.betweenClosed(c.offset(-8, -3, -8), c.offset(8, 3, 8))) {
+                    if (level().getBlockState(at).is(Blocks.FARMLAND) && level().getBlockState(at.above()).isAir())
+                        spots.add(at.above().immutable());
+                }
+            }
+        }
+        int slot = -1;
+        for (int i = 0; i < inv.getContainerSize() && slot < 0; i++) {
+            ItemStack s = inv.getItem(i);
+            boolean fits = torches ? s.is(Items.TORCH) : s.getItem() instanceof BlockItem b && b.getBlock() instanceof CropBlock;
+            if (fits) slot = i;
+        }
+        BlockPos pos = spots.peek();
+        if (pos == null || slot < 0) {
+            finish(p, done == 0 ? "У меня этого нет." : torches ? "Расставила факелы!" : "Посадила!");
+            return;
+        }
+        if (getEyePosition().distanceTo(Vec3.atCenterOf(pos)) > 4.5 && ++timer < 60) {
+            if (tickCount % 10 == 0) getNavigation().moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 1.15);
+            return;
+        }
+        if (tickCount % 5 != 0) return;
+        action = 3;
+        ItemStack stack = inv.getItem(slot);
+        if (level().getBlockState(pos).isAir() && stack.getItem() instanceof BlockItem item) {
+            swing(InteractionHand.MAIN_HAND);
+            level().setBlockAndUpdate(pos, item.getBlock().defaultBlockState());
+            stack.shrink(1);
+            done++;
+        }
+        spots.poll();
+        timer = 0;
+    }
+
+    private void unload(ServerPlayer p) {
+        if (target == null) {
+            target = BlockPos.findClosestMatch(blockPosition(), 12, 5,
+                    pos -> level().getBlockEntity(pos) instanceof Container).map(BlockPos::immutable).orElse(null);
+            if (target == null) {
+                finish(p, "Не вижу рядом сундука.");
+                return;
+            }
+        }
+        if (getEyePosition().distanceTo(Vec3.atCenterOf(target)) > 4.5 && ++timer < 200) {
+            if (tickCount % 10 == 0) getNavigation().moveTo(target.getX() + 0.5, target.getY(), target.getZ() + 0.5, 1.15);
+            return;
+        }
+        if (level().getBlockEntity(target) instanceof Container box) {
+            for (int i = 0; i < inv.getContainerSize(); i++) {
+                ItemStack rest = HopperBlockEntity.addItem(null, box, inv.removeItemNoUpdate(i), null);
+                inv.setItem(i, rest);
+            }
+        }
+        finish(p, "Сложила всё в сундук.");
     }
 
     private void hunt(ServerPlayer p) {
-        if (prey == null || !prey.isAlive()) {
+        if (prey != null && !prey.isAlive()) {
+            done++;
+            prey = null;
+        }
+        if (prey == null) {
             Set<String> food = Set.of("cow", "pig", "sheep", "chicken", "rabbit");
-            prey = level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(24), a -> a.isAlive() && a != this
+            prey = level().getEntitiesOfClass(Mob.class, getBoundingBox().inflate(32), a -> a.isAlive() && a != this
                             && !a.isBaby() && !a.hasCustomName()
                             && (task.arg().isEmpty() ? food.contains(BuiltInRegistries.ENTITY_TYPE.getKey(a.getType()).getPath())
                             : isType(a, task.arg())))
@@ -497,7 +1031,10 @@ public class Companion extends PathfinderMob {
             timer = 0;
         }
         if (done >= amount || prey == null || ++timer > 600) finish(p, "Охота окончена.");
-        else if (fight(prey)) done++;
+        else {
+            pickUp(3);
+            fight(prey);
+        }
     }
 
     @Override
@@ -554,54 +1091,57 @@ public class Companion extends PathfinderMob {
     }
 
     private void place(Block block) {
-        BlockPos pos = BlockPos.findClosestMatch(blockPosition(), 3, 1, p -> !p.equals(blockPosition())
-                && level().getBlockState(p).canBeReplaced() && level().getBlockState(p.below()).isSolid()).orElse(null);
+        BlockPos pos = BlockPos.findClosestMatch(blockPosition(), 3, 1, at -> !at.equals(blockPosition())
+                && level().getBlockState(at).canBeReplaced() && solid(at.below())).orElse(null);
         if (pos != null) level().setBlockAndUpdate(pos, block.defaultBlockState());
         else spawnAtLocation(new ItemStack(block));
+    }
+
+    private Crafting plan(net.minecraft.world.item.Item item, int count) {
+        List<ItemStack> have = new ArrayList<>();
+        for (int i = 0; i < inv.getContainerSize(); i++) have.add(inv.getItem(i));
+        return Crafting.plan((ServerLevel) level(), have, item, count, near(Blocks.CRAFTING_TABLE), near(Blocks.FURNACE));
+    }
+
+    private void apply(Crafting plan) {
+        inv.clearContent();
+        for (ItemStack stack : plan.items) if (!stack.isEmpty()) store(stack);
+        if (plan.table) place(Blocks.CRAFTING_TABLE);
+        if (plan.furnace) place(Blocks.FURNACE);
+    }
+
+    private boolean tryCraft(net.minecraft.world.item.Item item, int count) {
+        Crafting attempt = plan(item, count);
+        if (attempt.ok) apply(attempt);
+        return attempt.ok;
     }
 
     private void craft(ServerPlayer p) {
         action = 3;
         if (tickCount % 6 == 0) swing(InteractionHand.MAIN_HAND);
-        if (++timer < 30) return;
-        List<ItemStack> have = new ArrayList<>();
-        for (int i = 0; i < inv.getContainerSize(); i++) have.add(inv.getItem(i));
-        net.minecraft.world.item.Item missing = null, made = null;
-        Crafting plan = null;
+        if (++timer < 25) return;
+        net.minecraft.world.item.Item missing = null;
         for (String id : task.arg().split(",")) {
             var item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(id));
-            Crafting attempt = Crafting.plan((ServerLevel) level(), have, item, amount,
-                    near(Blocks.CRAFTING_TABLE), near(Blocks.FURNACE));
+            Crafting attempt = plan(item, amount);
             if (attempt.ok) {
-                plan = attempt;
-                made = item;
-                break;
+                apply(attempt);
+                AiCompanion.say(p, "done", "Скрафтила!", item.getDescription());
+                finish(p, "");
+                return;
             }
             if (missing == null) missing = attempt.missing;
-        }
-        if (plan != null) {
-            inv.clearContent();
-            for (ItemStack stack : plan.items) {
-                if (stack.isEmpty()) continue;
-                ItemStack rest = inv.addItem(stack);
-                if (!rest.isEmpty()) spawnAtLocation(rest);
-            }
-            if (plan.table) place(Blocks.CRAFTING_TABLE);
-            if (plan.furnace) place(Blocks.FURNACE);
-            AiCompanion.say(p, "done", "Скрафтила!", made.getDescription());
-            finish(p, "");
-            return;
         }
         Task gather = Crafting.gatherFor(missing);
         int retries = Integer.parseInt(task.stems());
         if (gather != null && retries > 0) {
+            int count = gather.arg().contains("log") ? amount / 4 + 3 : Math.min(64, amount + 3);
             queue.addFirst(new Step(Task.craft(task.arg(), retries - 1), amount));
-            queue.addFirst(new Step(gather, 12));
+            queue.addFirst(new Step(gather, count));
             finish(p, "Сначала добуду материалы, подожди немножко.");
         } else {
             if (missing != null) AiCompanion.say(p, "fail", "Мне не хватает материалов:", missing.getDescription());
             else AiCompanion.say(p, "fail", "Мне не хватает материалов:");
-            queue.clear();
             finish(p, "");
         }
     }
@@ -638,6 +1178,7 @@ public class Companion extends PathfinderMob {
         if (owner != null) tag.putUUID("Owner", owner);
         tag.putBoolean("Stay", stay);
         tag.putInt("Food", food());
+        if (home != null) tag.putLong("Home", home.asLong());
         tag.put("Inv", inv.createTag(registryAccess()));
     }
 
@@ -646,6 +1187,7 @@ public class Companion extends PathfinderMob {
         super.readAdditionalSaveData(tag);
         if (tag.hasUUID("Owner")) owner = tag.getUUID("Owner");
         stay = tag.getBoolean("Stay");
+        if (tag.contains("Home")) home = BlockPos.of(tag.getLong("Home"));
         if (tag.contains("Food")) entityData.set(FOOD, tag.getInt("Food"));
         inv.fromTag(tag.getList("Inv", 10), registryAccess());
         setCustomName(Component.literal("sewerslvt"));

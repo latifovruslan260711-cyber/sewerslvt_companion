@@ -130,16 +130,29 @@ class Crafting {
         return false;
     }
 
-    // какой задачей можно добыть недостающее
+    static boolean hasRecipe(ServerLevel level, Item item) {
+        return level.getRecipeManager().getAllRecipesFor(RecipeType.CRAFTING).stream()
+                .anyMatch(h -> h.value().getResultItem(level.registryAccess()).is(item))
+                || level.getRecipeManager().getAllRecipesFor(RecipeType.SMELTING).stream()
+                .anyMatch(h -> h.value().getResultItem(level.registryAccess()).is(item));
+    }
+
+    private static Task mineTask(String title, String arg) {
+        return new Task(-1, Task.Kind.MINE, 3, title, "stone", arg, "");
+    }
+
+    // какой задачей можно добыть сырьё
     static Task gatherFor(Item item) {
         if (item == null) return null;
         String id = BuiltInRegistries.ITEM.getKey(item).getPath();
-        String[][] sources = {{"_log", "Любое дерево"}, {"_stem", "Любое дерево"}, {"cobblestone", "Камень"},
-                {"coal", "Уголь"}, {"iron", "Железо"}, {"gold", "Золото"}, {"diamond", "Алмазы"},
+        if (id.endsWith("_log") || id.endsWith("_stem")) return mineTask("Дерево", "#" + id + "s");
+        if (id.equals("cobblestone")) return mineTask("Булыжник", "stone");
+        if (id.equals("sand") || id.equals("obsidian") || id.equals("gravel")) return mineTask(id.equals("sand") ? "Песок" : id.equals("gravel") ? "Гравий" : "Обсидиан", id);
+        if (id.equals("dirt")) return mineTask("Земля", "#dirt");
+        String[][] sources = {{"coal", "Уголь"}, {"iron", "Железо"}, {"gold", "Золото"}, {"diamond", "Алмазы"},
                 {"redstone", "Редстоун"}, {"lapis", "Лазурит"}, {"copper", "Медь"}, {"sugar_cane", "Сахарный тростник"},
-                {"wheat", "Пшеница"}, {"sand", "Песок"}, {"flint", "Гравий"}, {"obsidian", "Обсидиан"},
-                {"string", "Пауки"}, {"bone", "Скелеты"}, {"gunpowder", "Криперы"}, {"leather", "Коровы"},
-                {"wool", "Овцы"}, {"feather", "Куры"}};
+                {"wheat", "Пшеница"}, {"flint", "Гравий"}, {"string", "Пауки"}, {"bone", "Скелеты"},
+                {"gunpowder", "Криперы"}, {"leather", "Коровы"}, {"wool", "Овцы"}, {"feather", "Куры"}};
         for (String[] s : sources) if (id.contains(s[0])) return Task.byTitle(s[1]);
         return null;
     }

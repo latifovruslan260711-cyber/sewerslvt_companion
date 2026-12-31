@@ -39,6 +39,21 @@ class AnimatedModel extends PlayerModel<Companion> {
                 leftArm.yRot = 0.25f;
                 head.xRot += 0.25f;
             }
+            case 4 -> {
+                rightArm.xRot = head.xRot - 1.57f;
+                leftArm.xRot = head.xRot - 1.57f;
+                rightArm.yRot = head.yRot - 0.1f;
+                leftArm.yRot = head.yRot + 0.5f;
+            }
+            case 5 -> {
+                float s = Mth.sin(age * 0.5f);
+                rightArm.xRot = -2.6f + s * 0.5f;
+                leftArm.xRot = -2.6f - s * 0.5f;
+                rightArm.zRot = s * 0.4f;
+                leftArm.zRot = s * 0.4f;
+                head.zRot = s * 0.25f;
+                body.yRot = s * 0.2f;
+            }
             default -> head.zRot = Mth.sin(age * 0.05f) * 0.07f;
         }
         hat.copyFrom(head);

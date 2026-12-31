@@ -1,6 +1,9 @@
 package com.example.aicompanion;
 
 import net.minecraft.Util;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -14,20 +17,24 @@ import net.minecraft.world.inventory.Slot;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
     private static final int CARD = 0xFF261540, HOVER = 0xFF5B3590, ON = 0xFF6F3FB0, ACCENT = 0xFFC77DFF,
             TEXT = 0xFFF3E8FF, DIM = 0xFFA78BC9;
-    private static final String[] TABS = {"Задачи", "Крафт", "Вещи", "Музыка", "О ней"};
+    private static final String[] TABS = {"Задачи", "Вещи", "Музыка", "О ней"};
     private static int tab = 0, category = 0, amount = 16;
     private static String album;
 
     private record Hit(int x, int y, int w, int h, Runnable action) {}
 
     private final List<Hit> hits = new ArrayList<>();
-    private EditBox taskSearch, musicSearch, craftSearch;
-    private static int craftAmount = 1;
+    private EditBox taskSearch, musicSearch;
+    private static final String[] GROUPS = {"+Инстр.", "+Бой", "+Блоки", "+Еда", "+Разное"};
+    private static int pick = -1;
+    private List<Builds.Part> preview = List.of();
+    private int previewId = -1;
     private String notice = "";
     private int scroll;
 
@@ -40,9 +47,8 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
     @Override
     protected void init() {
         super.init();
-        taskSearch = box(38, "Поиск задачи...");
+        taskSearch = box(44, "Поиск задачи или предмета...");
         musicSearch = box(8, "Поиск песни или альбома...");
-        craftSearch = box(8, "Что скрафтить? Напиши название...");
         show(tab);
     }
 
@@ -56,10 +62,9 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
     private void show(int index) {
         tab = index;
         scroll = 0;
-        menu.showSlots = index == 2;
+        menu.showSlots = index == 1;
         taskSearch.visible = index == 0;
-        craftSearch.visible = index == 1;
-        musicSearch.visible = index == 3;
+        musicSearch.visible = index == 2;
         setFocused(null);
     }
 
@@ -97,28 +102,49 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
             line += 10;
         }
         if (tab == 0) tasks(g, x, y, mx, my);
-        else if (tab == 1) crafting(g, x, y, mx, my);
-        else if (tab == 2) items(g, x, y, mx, my);
-        else if (tab == 3) music(g, x, y, mx, my);
+        else if (tab == 1) items(g, x, y, mx, my);
+        else if (tab == 2) music(g, x, y, mx, my);
         else about(g, x, y, mx, my);
     }
 
     private void tasks(GuiGraphics g, int x, int y, int mx, int my) {
-        for (int i = 0; i < Task.CATEGORIES.length; i++) {
+        int own = Task.CATEGORIES.length;
+        for (int i = 0; i < own + GROUPS.length; i++) {
             int index = i;
-            button(g, x + 90 + i % 5 * 57, y + 6 + i / 5 * 15, 55, 13, Task.CATEGORIES[i], category == i, mx, my, true, () -> {
+            String label = i < own ? Task.CATEGORIES[i] : GROUPS[i - own];
+            button(g, x + 90 + i % 5 * 57, y + 4 + i / 5 * 13, 55, 12, label, category == i, mx, my, true, () -> {
                 category = index;
                 scroll = 0;
                 taskSearch.setValue("");
             });
         }
-        String query = taskSearch.getValue().toLowerCase();
-        List<Task> list = Task.ALL.stream().filter(t -> query.isEmpty() ? t.category() == category
-                : t.title().toLowerCase().contains(query)).toList();
+        String query = taskSearch.getValue().toLowerCase().replace('ё', 'е');
+        if (query.isEmpty() && category >= own) {
+            craftGrid(g, x, y, mx, my, ItemSearch.craftable("").stream()
+                    .filter(s -> ItemSearch.group(s) == category - own).toList());
+        } else if (query.isEmpty() && category == own - 1) {
+            builds(g, x, y, mx, my);
+            return;
+        } else {
+            List<Task> list = Task.ALL.stream().filter(t -> query.isEmpty() ? t.category() == category
+                    : t.title().toLowerCase().replace('ё', 'е').contains(query)).toList();
+            // если задач не нашлось, ищем среди предметов для крафта
+            if (list.isEmpty() && !query.isEmpty()) craftGrid(g, x, y, mx, my, ItemSearch.craftable(query));
+            else taskGrid(g, x, y, mx, my, list);
+        }
+        g.drawString(font, "Сколько:", x + 90, y + 219, DIM);
+        int[] counts = {1, 8, 16, 32, 64};
+        for (int i = 0; i < counts.length; i++) {
+            int n = counts[i];
+            button(g, x + 140 + i * 26, y + 216, 24, 13, "" + n, amount == n, mx, my, true, () -> amount = n);
+        }
+    }
+
+    private void taskGrid(GuiGraphics g, int x, int y, int mx, int my, List<Task> list) {
         scroll = Math.max(0, Math.min(scroll, (list.size() + 2) / 3 - 8));
         for (int i = scroll * 3; i < Math.min(list.size(), scroll * 3 + 24); i++) {
             Task t = list.get(i);
-            int cx = x + 90 + (i - scroll * 3) % 3 * 95, cy = y + 56 + (i - scroll * 3) / 3 * 19;
+            int cx = x + 90 + (i - scroll * 3) % 3 * 95, cy = y + 61 + (i - scroll * 3) / 3 * 19;
             boolean over = mx >= cx && my >= cy && mx < cx + 93 && my < cy + 17;
             Island.round(g, cx, cy, 93, 17, over ? HOVER : CARD);
             g.renderItem(t.stack(), cx + 2, cy);
@@ -127,15 +153,105 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
                 PacketDistributor.sendToServer(new Net.Do(t.id(), amount));
                 onClose();
             }));
-            if (over && font.width(t.title()) > 71) setTooltipForNextRenderPass(Component.literal(t.title()));
+            if (over) setTooltipForNextRenderPass(Component.literal(t.title()));
         }
-        g.drawString(font, "Сколько:", x + 90, y + 215, DIM);
-        int[] counts = {8, 16, 32, 64};
-        for (int i = 0; i < counts.length; i++) {
-            int n = counts[i];
-            button(g, x + 140 + i * 30, y + 212, 28, 14, "" + n, amount == n, mx, my, true, () -> amount = n);
+    }
+
+    private void craftGrid(GuiGraphics g, int x, int y, int mx, int my, List<ItemStack> list) {
+        int cols = 14, rows = 7;
+        scroll = Math.max(0, Math.min(scroll, (list.size() + cols - 1) / cols - rows));
+        for (int i = scroll * cols; i < Math.min(list.size(), (scroll + rows) * cols); i++) {
+            ItemStack stack = list.get(i);
+            int cx = x + 91 + (i - scroll * cols) % cols * 20, cy = y + 62 + (i - scroll * cols) / cols * 21;
+            boolean over = mx >= cx && my >= cy && mx < cx + 19 && my < cy + 19;
+            Island.round(g, cx, cy, 19, 19, over ? HOVER : CARD);
+            g.renderItem(stack, cx + 1, cy + 1);
+            if (over) setTooltipForNextRenderPass(Component.literal("Скрафтить: ").append(stack.getHoverName()));
+            hits.add(new Hit(cx, cy, 19, 19, () -> {
+                PacketDistributor.sendToServer(new Net.Talk("скрафти " + amount, ItemSearch.id(stack)));
+                onClose();
+            }));
         }
-        g.drawString(font, "всего: " + Task.ALL.size(), x + 310, y + 215, DIM);
+    }
+
+    // список построек слева, вид и материалы справа
+    private void builds(GuiGraphics g, int x, int y, int mx, int my) {
+        List<Task> list = Task.ALL.stream().filter(t -> t.kind() == Task.Kind.BUILD).toList();
+        scroll = Math.max(0, Math.min(scroll, list.size() - 11));
+        for (int i = scroll; i < Math.min(list.size(), scroll + 11); i++) {
+            Task t = list.get(i);
+            button(g, x + 90, y + 61 + (i - scroll) * 15, 118, 14, t.title(), pick == t.id(), mx, my, false, () -> pick = t.id());
+        }
+        Island.round(g, x + 212, y + 61, 160, 168, CARD);
+        if (pick < 0) {
+            g.drawString(font, "Выбери постройку", x + 248, y + 140, DIM);
+            return;
+        }
+        Task t = Task.ALL.get(pick);
+        if (previewId != pick) {
+            previewId = pick;
+            preview = Builds.parts(t.arg(), BlockPos.ZERO, Direction.SOUTH).stream().filter(part -> !part.state().isAir())
+                    .sorted(Comparator.comparingInt(part -> -part.pos().getX() - part.pos().getZ() + part.pos().getY())).toList();
+        }
+        model(g, x + 214, y + 63, 156, 90);
+        int i = 0;
+        for (var entry : Builds.materials(preview).entrySet()) {
+            if (i >= 10) break;
+            int have = 0;
+            for (int slot = 0; slot < 27; slot++) {
+                ItemStack s = menu.slots.get(slot).getItem();
+                if (s.is(entry.getKey())) have += s.getCount();
+            }
+            int cx = x + 214 + i % 5 * 31, cy = y + 155 + i / 5 * 27;
+            ItemStack icon = new ItemStack(entry.getKey());
+            g.renderItem(icon, cx + 7, cy);
+            String need = "" + entry.getValue();
+            g.drawString(font, need, cx + 15 - font.width(need) / 2, cy + 17, have >= entry.getValue() ? 0xFF7CFF9B : 0xFFFF8AA8);
+            if (mx >= cx && my >= cy && mx < cx + 31 && my < cy + 26) {
+                setTooltipForNextRenderPass(icon.getHoverName().copy().append(": есть " + have + " из " + need));
+            }
+            i++;
+        }
+        button(g, x + 216, y + 212, 152, 14, "Построить", true, mx, my, true, () -> {
+            PacketDistributor.sendToServer(new Net.Do(t.id(), 1));
+            onClose();
+        });
+    }
+
+    // объёмный предпросмотр из маленьких кубиков
+    private void model(GuiGraphics g, int x, int y, int w, int h) {
+        int minX = 999, maxX = -999, minY = 999, maxY = -999;
+        for (var part : preview) {
+            BlockPos p = part.pos();
+            int sx = p.getZ() - p.getX(), sy = -p.getX() - p.getZ() - 2 * p.getY();
+            minX = Math.min(minX, sx);
+            maxX = Math.max(maxX, sx);
+            minY = Math.min(minY, sy);
+            maxY = Math.max(maxY, sy);
+        }
+        float scale = Math.min(5f, Math.min(w / (float) ((maxX - minX + 2) * 4), h / (float) ((maxY - minY + 4) * 2)));
+        var pose = g.pose();
+        pose.pushPose();
+        pose.translate(x + w / 2f, y + h / 2f, 0);
+        pose.scale(scale, scale, 1);
+        pose.translate(-(minX + maxX) * 2f, -(minY + maxY) - 2f, 0);
+        for (var part : preview) {
+            BlockPos p = part.pos();
+            int sx = (p.getZ() - p.getX()) * 4, sy = (-p.getX() - p.getZ() - 2 * p.getY()) * 2;
+            int color = part.state().getMapColor(minecraft.level, BlockPos.ZERO).col;
+            if (color == 0) color = part.state().getBlock() == Blocks.TORCH ? 0xFFD35A : 0xA9D8F0;
+            g.fill(sx - 2, sy, sx + 2, sy + 1, shade(color, 1.15f));
+            g.fill(sx - 4, sy + 1, sx + 4, sy + 3, shade(color, 1.15f));
+            g.fill(sx - 4, sy + 3, sx, sy + 7, shade(color, 0.8f));
+            g.fill(sx, sy + 3, sx + 4, sy + 7, shade(color, 0.6f));
+        }
+        pose.popPose();
+    }
+
+    private static int shade(int color, float k) {
+        int r = Math.min(255, (int) ((color >> 16 & 255) * k)), gr = Math.min(255, (int) ((color >> 8 & 255) * k)),
+                b = Math.min(255, (int) ((color & 255) * k));
+        return 0xFF000000 | r << 16 | gr << 8 | b;
     }
 
     private void items(GuiGraphics g, int x, int y, int mx, int my) {
@@ -145,30 +261,6 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
         for (Slot s : menu.slots) {
             g.fill(x + s.x - 1, y + s.y - 1, x + s.x + 17, y + s.y + 17, 0xFF6F3FB0);
             g.fill(x + s.x, y + s.y, x + s.x + 16, y + s.y + 16, CARD);
-        }
-    }
-
-    private void crafting(GuiGraphics g, int x, int y, int mx, int my) {
-        List<ItemStack> list = ItemSearch.craftable(craftSearch.getValue());
-        int cols = 14, rows = 9;
-        scroll = Math.max(0, Math.min(scroll, (list.size() + cols - 1) / cols - rows));
-        for (int i = scroll * cols; i < Math.min(list.size(), (scroll + rows) * cols); i++) {
-            ItemStack stack = list.get(i);
-            int cx = x + 91 + (i - scroll * cols) % cols * 20, cy = y + 27 + (i - scroll * cols) / cols * 20;
-            boolean over = mx >= cx && my >= cy && mx < cx + 19 && my < cy + 19;
-            Island.round(g, cx, cy, 19, 19, over ? HOVER : CARD);
-            g.renderItem(stack, cx + 1, cy + 1);
-            if (over) setTooltipForNextRenderPass(stack.getHoverName());
-            hits.add(new Hit(cx, cy, 19, 19, () -> {
-                PacketDistributor.sendToServer(new Net.Craft(ItemSearch.id(stack), craftAmount));
-                onClose();
-            }));
-        }
-        g.drawString(font, "Сколько:", x + 90, y + 215, DIM);
-        int[] counts = {1, 4, 16, 64};
-        for (int i = 0; i < counts.length; i++) {
-            int n = counts[i];
-            button(g, x + 140 + i * 30, y + 212, 28, 14, "" + n, craftAmount == n, mx, my, true, () -> craftAmount = n);
         }
     }
 
@@ -269,7 +361,7 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
             Voice.DIR.toFile().mkdirs();
             Util.getPlatform().openFile(Voice.DIR.toFile());
         });
-        g.drawString(font, "В чате: сруби дуб 10", x + 200, y + 198, DIM);
+        g.drawString(font, "В чате: дай факелы", x + 200, y + 198, DIM);
         g.drawString(font, "и построй дом", x + 200, y + 209, DIM);
     }
 
@@ -318,7 +410,7 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
 
     @Override
     public boolean keyPressed(int key, int scan, int modifiers) {
-        EditBox box = tab == 0 ? taskSearch : tab == 1 ? craftSearch : tab == 3 ? musicSearch : null;
+        EditBox box = tab == 0 ? taskSearch : tab == 2 ? musicSearch : null;
         // пока печатаешь в поиске, клавиша E не закрывает окно
         if (key != 256 && box != null && box.isFocused()) {
             box.keyPressed(key, scan, modifiers);

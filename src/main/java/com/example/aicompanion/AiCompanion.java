@@ -10,8 +10,6 @@ import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.inventory.MenuType;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
@@ -23,7 +21,6 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
-import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
@@ -32,7 +29,6 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 import java.util.*;
-import java.util.regex.Pattern;
 
 @Mod(AiCompanion.ID)
 public class AiCompanion {
@@ -47,7 +43,7 @@ public class AiCompanion {
 
     // отложенные действия: спавн после входа, открытие окна, команда из чата
     private static final Map<UUID, Integer> spawnIn = new HashMap<>(), openIn = new HashMap<>();
-    private static final Map<UUID, String> chat = new HashMap<>();
+    private static final Map<UUID, Net.Talk> talks = new HashMap<>();
 
     public AiCompanion(IEventBus bus, ModContainer container) {
         container.registerConfig(ModConfig.Type.CLIENT, Config.SPEC);
@@ -68,7 +64,6 @@ public class AiCompanion {
                 c.discard();
             }
         });
-        NeoForge.EVENT_BUS.addListener((ServerChatEvent e) -> chat.put(e.getPlayer().getUUID(), e.getRawText()));
         NeoForge.EVENT_BUS.addListener((PlayerTickEvent.Post e) -> {
             if (e.getEntity() instanceof ServerPlayer p) tick(p);
         });
@@ -103,8 +98,11 @@ public class AiCompanion {
         UUID id = p.getUUID();
         if (due(spawnIn, id)) spawn(p);
         if (due(openIn, id)) open(p);
-        String text = chat.remove(id);
-        if (text != null) command(p, text.toLowerCase(Locale.ROOT));
+        // ответ идёт после того, как сообщение игрока появилось в чате
+        if (p.tickCount % 5 == 0) {
+            Net.Talk talk = talks.remove(id);
+            if (talk != null) Chat.handle(p, talk.text(), talk.ids());
+        }
         if (p.tickCount % 10 != 0 || p.isSpectator()) return;
         Companion c = find(p);
         if (c == null || c.stay || c.level() != p.level()) return;
@@ -112,54 +110,13 @@ public class AiCompanion {
         if (d > 48 || (c.task == null && d > 20 && p.onGround())) bring(c, p);
     }
 
-    private static void command(ServerPlayer p, String text) {
-        Companion c = find(p);
-        if (c == null) return;
-        // крафт разбирает клиент: только он знает русские названия предметов
-        if (text.contains("скрафт") || ((text.contains("сделай") || text.contains("создай")) && !Task.isPlan(text))) return;
-        String answer = answer(p, c, text);
-        if (answer != null) {
-            if (answer.startsWith("Я тут")) say(p, "ok", answer, Component.literal(c.blockPosition().toShortString()));
-            else say(p, "ok", answer);
-            return;
-        }
-        List<Task> tasks = new ArrayList<>();
-        for (String part : text.split(" и |,| потом | затем ")) {
-            Task t = Task.parse(part);
-            if (t != null) tasks.add(t);
-        }
-        if (tasks.isEmpty()) {
-            if (text.contains("что у тебя")) say(p, "ok", "У меня:", c.inventoryText());
-            else if (text.startsWith("sewer") || text.startsWith("сева")) say(p, "ok", "Я не совсем поняла, повтори по-другому.");
-            return;
-        }
-        var number = Pattern.compile("\\d{1,3}").matcher(text);
-        c.amount = number.find() ? Math.max(1, Math.min(64, Integer.parseInt(number.group()))) : 16;
-        int count = c.amount;
-        c.assign(p, tasks.get(0));
-        for (Task t : tasks.subList(1, tasks.size())) c.queue.add(new Companion.Step(t, count));
+    static void heard(ServerPlayer p, Net.Talk talk) {
+        talks.put(p.getUUID(), talk);
     }
 
-    private static String answer(ServerPlayer p, Companion c, String text) {
-        if (text.contains("привет")) return "Привет! Я так рада тебя видеть.";
-        if (text.contains("кто ты")) return "Я твоя помощница. Зови меня, когда нужно.";
-        if (text.contains("что ты умеешь") || text.contains("помощь"))
-            return "Я умею добывать, крафтить, строить, сражаться и включать музыку.";
-        if (text.contains("спасибо")) return "Всегда пожалуйста!";
-        if (text.contains("люблю") || text.contains("милая")) return "Ой, ты меня смущаешь. Ты мне тоже очень нравишься.";
-        if (text.contains("как дела") || text.contains("как ты")) return "У меня всё хорошо, спасибо, что спросил.";
-        if (text.contains("где ты")) return "Я тут, смотри:";
-        if (text.contains("что дальше") || text.contains("что делать")) {
-            var inv = p.getInventory();
-            if (inv.contains(new ItemStack(Items.DIAMOND_PICKAXE))) return "Ты отлично готов. Можно строить портал.";
-            if (inv.contains(new ItemStack(Items.IRON_PICKAXE))) return "Пора за алмазами. Напиши: алмазный набор.";
-            if (inv.contains(new ItemStack(Items.STONE_PICKAXE))) return "Пора добыть железо. Напиши: железный набор.";
-            return "Начни с дерева. Напиши мне: стартовый набор.";
-        }
-        if (text.contains("который час") || text.contains("время"))
-            return p.level().getDayTime() % 24000 > 11500 ? "Уже темнеет, будь осторожен."
-                    : "Сейчас день, самое время заняться делами.";
-        return null;
+    // случайный вариант фразы
+    static String pick(String... options) {
+        return options[java.util.concurrent.ThreadLocalRandom.current().nextInt(options.length)];
     }
 
     static void say(ServerPlayer p, String text) {
@@ -190,7 +147,7 @@ public class AiCompanion {
                 p.getYRot(), 0, DimensionTransition.DO_NOTHING));
     }
 
-    private static void spawn(ServerPlayer p) {
+    static void spawn(ServerPlayer p) {
         Companion c = find(p);
         if (c != null) {
             c.stay = false;

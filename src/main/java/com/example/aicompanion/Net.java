@@ -33,27 +33,23 @@ class Net {
         public Type<Do> type() { return TYPE; }
     }
 
-    record Craft(String ids, int amount) implements CustomPacketPayload {
-        static final Type<Craft> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(AiCompanion.ID, "craft"));
-        static final StreamCodec<ByteBuf, Craft> CODEC = StreamCodec.composite(
-                ByteBufCodecs.STRING_UTF8, Craft::ids, ByteBufCodecs.VAR_INT, Craft::amount, Craft::new);
+    // фраза из чата и подходящие по названию предметы
+    record Talk(String text, String ids) implements CustomPacketPayload {
+        static final Type<Talk> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(AiCompanion.ID, "talk"));
+        static final StreamCodec<ByteBuf, Talk> CODEC = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, Talk::text, ByteBufCodecs.STRING_UTF8, Talk::ids, Talk::new);
 
-        public Type<Craft> type() { return TYPE; }
+        public Type<Talk> type() { return TYPE; }
     }
 
     static void register(RegisterPayloadHandlersEvent event) {
-        var r = event.registrar("1");
+        var r = event.registrar("2");
         r.playToServer(Open.TYPE, Open.CODEC, (payload, ctx) -> {
             if (ctx.player() instanceof ServerPlayer p) AiCompanion.open(p);
         });
         r.playToClient(Say.TYPE, Say.CODEC, (payload, ctx) -> Voice.speak(payload.voice(), payload.text()));
-        r.playToServer(Craft.TYPE, Craft.CODEC, (payload, ctx) -> {
-            if (ctx.player() instanceof ServerPlayer p) {
-                Companion c = AiCompanion.find(p);
-                if (c == null) return;
-                c.amount = Math.max(1, Math.min(64, payload.amount()));
-                c.assign(p, Task.craft(payload.ids(), 4));
-            }
+        r.playToServer(Talk.TYPE, Talk.CODEC, (payload, ctx) -> {
+            if (ctx.player() instanceof ServerPlayer p) AiCompanion.heard(p, payload);
         });
         r.playToServer(Do.TYPE, Do.CODEC, (payload, ctx) -> {
             if (ctx.player() instanceof ServerPlayer p && payload.task() >= 0 && payload.task() < Task.ALL.size()) {

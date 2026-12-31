@@ -8,9 +8,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 record Task(int id, Kind kind, int category, String title, String icon, String arg, String stems) {
-    enum Kind { CMD, MINE, HUNT, KILL, BUILD, CRAFT, CHAIN }
+    enum Kind { CMD, MINE, HUNT, KILL, BUILD, CRAFT, DIG }
 
-    static final String[] CATEGORIES = {"Команды", "Дерево", "Руды", "Блоки", "Природа", "Охота", "Бой", "Стройка", "Путь"};
+    static final String[] CATEGORIES = {"Команды", "Дерево", "Руды", "Блоки", "Природа", "Охота", "Бой", "Копать", "Стройка"};
     static final List<Task> ALL = new ArrayList<>();
 
     // название;иконка;цель;слова для чата
@@ -23,11 +23,21 @@ record Task(int id, Kind kind, int category, String title, String icon, String a
 
     static {
         add(Kind.CMD, 0, """
-            За мной;lead;follow;за мной|ко мне|сюда
-            Стой тут;oak_fence;stay;стой|жди
-            Стоп;barrier;stop;стоп|хватит|отмена
-            Отдай всё;chest;give;отдай|принеси
-            Собрать вещи;hopper;collect;собери вещи|подбери|лут
+            За мной;lead;follow;за мной|ко мне|следуй|пошли
+            Стой тут;oak_fence;stay;стой|жди|останься
+            Стоп;barrier;stop;стоп|хватит|отмена|прекрати|перестань
+            Отдай всё;chest;give;отдай все|отдай вещи|выкинь все
+            Собрать вещи;hopper;collect;собери вещи|подбери|собери лут
+            Достроить;brick;resume;дострой|продолжи строить
+            Подойди;ender_pearl;come;подойди|приди|иди сюда|телепорт
+            Прыгни;slime_ball;jump;прыгни|попрыгай
+            Танцуй;jukebox;dance;танцуй|потанцуй|станцуй
+            Поешь;bread;eat;поешь|покушай|перекуси
+            Надень броню;iron_chestplate;armor_on;надень броню|оденься|надень доспех
+            Сними броню;leather_chestplate;armor_off;сними броню|разденься|сними доспех
+            Расставить факелы;torch;torches;освети|расставь факел|поставь факелы
+            Посадить семена;wheat_seeds;plant;посади|засей|посей
+            Сложить в сундук;barrel;store;сложи в сундук|убери в сундук|разгрузись
             """);
         String[][] woods = {{"Дуб", "oak", "дуб"}, {"Ель", "spruce", "ель|ели|елк"}, {"Берёза", "birch", "берез"},
                 {"Тропическое", "jungle", "тропич"}, {"Акация", "acacia", "акаци"}, {"Тёмный дуб", "dark_oak", "темн дуб"},
@@ -125,7 +135,7 @@ record Task(int id, Kind kind, int category, String title, String icon, String a
             Кальмары;ink_sac;squid;кальмар
             """);
         add(Kind.KILL, 6, """
-            Всех монстров;iron_sword;;моб|монстр|защити|атакуй
+            Всех монстров;iron_sword;;моб|монстр|защити меня
             Зомби;rotten_flesh;zombie;зомби
             Скелеты;bone;skeleton;скелет
             Пауки;string;spider;паук
@@ -146,44 +156,19 @@ record Task(int id, Kind kind, int category, String title, String icon, String a
             Иссушители-скелеты;coal;wither_skeleton;иссушен
             Чешуйницы;stone_bricks;silverfish;чешуйн
             """);
-        add(Kind.BUILD, 7, """
-            Домик 5x5;oak_door;house,5,4,5;дом
-            Дом 7x7;spruce_door;house,7,5,7;большой дом
-            Особняк 9x9;dark_oak_door;house,9,6,9;особняк
-            Будка 3x3;birch_door;house,3,3,3;будк
-            Длинный дом;cherry_door;house,5,4,9;длинн дом
-            Башня;stone_bricks;ring,3,5,3;башн
-            Широкая башня;mossy_stone_bricks;ring,5,6,5;широк башн
-            Забор 9x9;oak_fence;ring,9,1,9;забор
-            Загон 7x7;spruce_fence;ring,7,2,7;загон
-            Крепостная стена;cobblestone_wall;ring,13,3,13;крепост
-            Стена;bricks;fill,7,3,1;стен
-            Высокая стена;nether_bricks;fill,7,5,1;высок стен
-            Длинная стена;sandstone_wall;fill,15,3,1;длинн стен
-            Колонна;quartz_pillar;fill,1,5,1;колонн|столб
-            Площадка 7x7;smooth_stone;floor,7,1,7;площадк
-            Площадка 11x11;stone;floor,11,1,11;большая площадк
-            Мост 12;oak_slab;floor,3,1,12;мост
-            Мост 24;spruce_slab;floor,3,1,24;длинн мост
-            Дорога;gravel;floor,3,1,20;дорог
-            Лестница;oak_stairs;stairs,3,1,6;лестниц
-            Высокая лестница;stone_stairs;stairs,3,1,12;высок лестниц
-            Пирамида;sandstone;pyramid,9,5,9;пирамид
-            Большая пирамида;chiseled_sandstone;pyramid,13,7,13;больш пирамид
+        add(Kind.DIG, 7, """
+            Туннель вперёд;rail;tunnel;туннел
+            Лестница вниз;stone_stairs;stairs;копай вниз|спуск|вниз копай|прокопай вниз
+            Яма 5x5;bucket;pit;яму|яма|котлован
+            Комната в скале;iron_pickaxe;room;комнат|пещер
+            Расчистить площадку;iron_shovel;flat;расчист|выровняй|разровняй
             """);
-        add(Kind.CHAIN, 8, """
-            Стартовый набор;wooden_pickaxe;Любое дерево=6,@crafting_table=1,@wooden_pickaxe=1,Камень=14,@stone_pickaxe=1,@stone_axe=1,@stone_sword=1,@furnace=1;стартовый набор|начни игру
-            Железный набор;iron_chestplate;Железо=26,Уголь=8,@iron_pickaxe=1,@iron_sword=1,@iron_helmet=1,@iron_chestplate=1,@iron_leggings=1,@iron_boots=1,@shield=1;железный набор|железн брон
-            Алмазный набор;diamond_chestplate;Алмазы=29,@diamond_pickaxe=1,@diamond_sword=1,@diamond_helmet=1,@diamond_chestplate=1,@diamond_leggings=1,@diamond_boots=1;алмазный набор|алмазн брон
-            Факелы;torch;Уголь=8,@torch=32;запас факел
-            Запас еды;cooked_beef;Любая дичь=8,Собрать вещи=8;запас еды
-            Кровать;red_bed;Овцы=3,Любое дерево=2,@white_bed=1;добудь кровать
-            Сундуки;chest;Любое дерево=8,@chest=4;запас сундук
-            Ведро;bucket;Железо=3,@bucket=1;добудь ведро
-            Лук и стрелы;bow;Пауки=3,Гравий=8,Куры=4,@bow=1,@arrow=16;лук и стрел
-            Портал в ад;flint_and_steel;Обсидиан=10,@flint_and_steel=1;портал
-            Стол зачарований;enchanting_table;Алмазы=2,Обсидиан=4,Сахарный тростник=3,Коровы=2,@enchanting_table=1;зачарован
-            """);
+        for (Builds.Design d : Builds.DESIGNS) {
+            for (int i = 0; i < (d.colored() ? Builds.PALETTES.length : 1); i++) {
+                String title = d.colored() ? d.title() + ": " + Builds.PALETTES[i].name() : d.title();
+                ALL.add(new Task(ALL.size(), Kind.BUILD, 8, title, d.icon(), d.key() + "," + i, ""));
+            }
+        }
     }
 
     static Task byTitle(String title) {
@@ -196,29 +181,67 @@ record Task(int id, Kind kind, int category, String title, String icon, String a
         return new Task(-1, Kind.CRAFT, 0, "Крафт", "crafting_table", ids, "" + retries);
     }
 
-    // дом или цепочка остаются задачей, даже если сказано "сделай"
-    static boolean isPlan(String text) {
-        Task t = parse(text);
-        return t != null && (t.kind == Kind.BUILD || t.kind == Kind.CHAIN);
-    }
-
     ItemStack stack() {
         return new ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.withDefaultNamespace(icon)));
     }
 
-    // побеждает задача с самым длинным совпадением; все слова фразы должны быть в тексте
-    static Task parse(String text) {
-        String t = " " + text.toLowerCase().replace('ё', 'е');
-        Task best = null;
-        int length = 0;
-        for (Task task : ALL) {
-            for (String phrase : task.stems.split("\\|")) {
-                boolean all = !phrase.isEmpty();
-                for (String word : phrase.split(" ")) all &= t.contains(" " + word);
-                if (all && phrase.length() >= length) {
-                    best = task;
-                    length = phrase.length();
+    static String norm(String text) {
+        return text.toLowerCase().replace('ё', 'е').replaceAll("[^a-zа-я0-9]+", " ")
+                .replaceAll("([a-zа-я])\\1{2,}", "$1").trim();
+    }
+
+    // число правок между словами (для опечаток)
+    private static int distance(String a, String b) {
+        int[] row = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) row[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            int diagonal = row[0];
+            row[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int next = Math.min(Math.min(row[j], row[j - 1]) + 1, diagonal + (a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1));
+                diagonal = row[j];
+                row[j] = next;
+            }
+        }
+        return row[b.length()];
+    }
+
+    // 2 балла за букву при точном начале слова, 1 при опечатке
+    static int like(String word, String stem) {
+        if (word.startsWith(stem)) return stem.length() * 2;
+        if (stem.length() < 5 || word.length() < stem.length() - 1) return 0;
+        String head = word.substring(0, Math.min(word.length(), stem.length()));
+        return distance(head, stem) <= (stem.length() >= 8 ? 2 : 1) ? stem.length() : 0;
+    }
+
+    static int score(String[] words, String phrases) {
+        int best = 0;
+        for (String phrase : phrases.split("\\|")) {
+            if (phrase.isEmpty()) continue;
+            int sum = 0;
+            for (String stem : phrase.split(" ")) {
+                int found = 0;
+                for (String word : words) found = Math.max(found, like(word, stem));
+                if (found == 0) {
+                    sum = 0;
+                    break;
                 }
+                sum += found;
+            }
+            best = Math.max(best, sum);
+        }
+        return best;
+    }
+
+    static Task parse(String text) {
+        String[] words = norm(text).split(" ");
+        Task best = null;
+        int top = 0;
+        for (Task task : ALL) {
+            int value = score(words, task.stems);
+            if (value > 0 && value >= top) {
+                best = task;
+                top = value;
             }
         }
         return best;
