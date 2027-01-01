@@ -1,5 +1,9 @@
 package com.example.aicompanion;
 
+import javazoom.jl.decoder.Bitstream;
+import javazoom.jl.decoder.Decoder;
+import javazoom.jl.decoder.Header;
+import javazoom.jl.decoder.SampleBuffer;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.openal.AL10;
 import org.lwjgl.openal.AL11;
@@ -8,7 +12,9 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.libc.LibCStdlib;
 
+import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
 import java.util.concurrent.CompletableFuture;
@@ -32,25 +38,48 @@ class Audio {
             ShortBuffer pcm = null;
             int channels = 0, rate = 0;
             ByteBuffer data = null;
+            boolean mp3 = false;
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 byte[] bytes = file.read();
-                data = MemoryUtil.memAlloc(bytes.length);
-                data.put(bytes).flip();
-                IntBuffer c = stack.mallocInt(1), r = stack.mallocInt(1);
-                pcm = STBVorbis.stb_vorbis_decode_memory(data, c, r);
-                channels = c.get(0);
-                rate = r.get(0);
+                mp3 = !(bytes.length > 4 && bytes[0] == 'O' && bytes[1] == 'g' && bytes[2] == 'g');
+                if (mp3) {
+                    var stream = new Bitstream(new ByteArrayInputStream(bytes));
+                    var decoder = new Decoder();
+                    short[] all = new short[1 << 20];
+                    int size = 0;
+                    for (Header header; (header = stream.readFrame()) != null; stream.closeFrame()) {
+                        SampleBuffer frame = (SampleBuffer) decoder.decodeFrame(header, stream);
+                        int length = frame.getBufferLength();
+                        if (size + length > all.length) all = Arrays.copyOf(all, all.length * 2);
+                        System.arraycopy(frame.getBuffer(), 0, all, size, length);
+                        size += length;
+                        channels = frame.getChannelCount();
+                        rate = frame.getSampleFrequency();
+                    }
+                    if (size > 0) {
+                        pcm = MemoryUtil.memAllocShort(size);
+                        pcm.put(all, 0, size).flip();
+                    }
+                } else {
+                    data = MemoryUtil.memAlloc(bytes.length);
+                    data.put(bytes).flip();
+                    IntBuffer c = stack.mallocInt(1), r = stack.mallocInt(1);
+                    pcm = STBVorbis.stb_vorbis_decode_memory(data, c, r);
+                    channels = c.get(0);
+                    rate = r.get(0);
+                }
             } catch (Exception ignored) {
             } finally {
                 if (data != null) MemoryUtil.memFree(data);
             }
             ShortBuffer decoded = pcm;
             int ch = channels, hz = rate;
-            Minecraft.getInstance().execute(() -> start(mine, decoded, ch, hz));
+            boolean ownMemory = mp3;
+            Minecraft.getInstance().execute(() -> start(mine, decoded, ch, hz, ownMemory));
         });
     }
 
-    private void start(int mine, ShortBuffer pcm, int channels, int rate) {
+    private void start(int mine, ShortBuffer pcm, int channels, int rate, boolean ownMemory) {
         if (mine == request) {
             loading = false;
             failed = pcm == null;
@@ -65,7 +94,9 @@ class Audio {
                 AL10.alSourcePlay(source);
             }
         }
-        if (pcm != null) LibCStdlib.free(pcm);
+        if (pcm == null) return;
+        if (ownMemory) MemoryUtil.memFree(pcm);
+        else LibCStdlib.free(pcm);
     }
 
     private int state() {

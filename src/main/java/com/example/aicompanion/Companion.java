@@ -55,6 +55,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 import net.minecraft.world.entity.monster.Enemy;
@@ -87,7 +88,7 @@ public class Companion extends PathfinderMob {
     private final List<Builds.Part> unfinished = new ArrayList<>();
     private List<Builds.Part> saved;
     private Task savedTask;
-    private boolean prepared, supplied, stalled, armorOff;
+    private boolean prepared, supplied, stalled, armorOff, cleared;
     private BlockPos lastPos, breaking;
     private LivingEntity focus;
     private int draw, dancing, cooldown;
@@ -230,6 +231,7 @@ public class Companion extends PathfinderMob {
                     return;
                 }
                 task = savedTask;
+                cleared = true;
                 site.addAll(saved);
                 saved = null;
             }
@@ -237,10 +239,14 @@ public class Companion extends PathfinderMob {
                 task = t;
                 if (t.kind() == Task.Kind.BUILD) {
                     Direction f = p.getDirection();
-                    site.addAll(Builds.parts(t.arg(), p.blockPosition().relative(f, 3), f));
+                    site.addAll(Builds.parts(t.arg(), p.blockPosition().relative(f, 5), f));
+                    cleared = false;
                 }
                 if (t.kind() == Task.Kind.DIG) planDig(p, t.arg());
-                if (t.kind() != Task.Kind.CMD) AiCompanion.say(p, "ok", AiCompanion.pick("Уже делаю: ", "Хорошо, занимаюсь: ", "Сейчас всё будет: ", "Поняла, берусь: ") + t.title() + ".");
+                if (t.kind() == Task.Kind.CRAFT) {
+                    var item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(t.arg().split(",")[0]));
+                    AiCompanion.say(p, "ok", "Крафчу:", item.getDescription());
+                } else if (t.kind() != Task.Kind.CMD) AiCompanion.say(p, "ok", AiCompanion.pick("Уже делаю: ", "Хорошо, занимаюсь: ", "Сейчас всё будет: ", "Поняла, берусь: ") + t.title() + ".");
             }
         }
     }
@@ -273,6 +279,11 @@ public class Companion extends PathfinderMob {
     }
 
     private void finish(ServerPlayer p, String text) {
+        // после добычи выбирается из ямы обратно к хозяину
+        if (queue.isEmpty() && task != null && (task.kind() == Task.Kind.MINE || task.kind() == Task.Kind.DIG)
+                && p.level() == level() && (p.getY() - getY() > 2 || distanceTo(p) > 10)) {
+            teleportTo(p.getX(), p.getY(), p.getZ());
+        }
         reset();
         if (!text.isEmpty()) AiCompanion.say(p, "done", text);
         Step next = queue.poll();
@@ -670,7 +681,7 @@ public class Companion extends PathfinderMob {
     private BlockPos search(boolean onlyOpen) {
         BlockPos c = blockPosition();
         return BlockPos.findClosestMatch(c, onlyOpen ? 24 : 16, 12, pos -> !pos.equals(c.below()) && !skipped.contains(pos)
-                && wanted(pos, task) && (onlyOpen ? exposed(pos) : natural(pos))).map(BlockPos::immutable).orElse(null);
+                && wanted(pos, task) && (onlyOpen ? exposed(pos) : natural(pos)) && !nearHouse(pos)).map(BlockPos::immutable).orElse(null);
     }
 
     private void mine(ServerPlayer p) {
@@ -770,6 +781,93 @@ public class Companion extends PathfinderMob {
         }
     }
 
+    // растения, земля, камень и настоящие деревья; чужие постройки не трогаются
+    private boolean nature(BlockPos pos) {
+        BlockState s = level().getBlockState(pos);
+        if (s.isAir() || s.hasBlockEntity() || !s.getFluidState().isEmpty()) return false;
+        if (s.is(BlockTags.LEAVES))
+            return !s.hasProperty(BlockStateProperties.PERSISTENT) || !s.getValue(BlockStateProperties.PERSISTENT);
+        return natural(pos) || s.is(BlockTags.FLOWERS) || s.is(Blocks.PUMPKIN) || s.is(Blocks.MELON)
+                || s.is(Blocks.SUGAR_CANE) || s.is(Blocks.BAMBOO) || s.is(Blocks.VINE) || s.is(Blocks.SNOW);
+    }
+
+    // всё дерево целиком: стволы и крона, если у стволов есть природная листва
+    private void addTree(BlockPos start, Set<BlockPos> out) {
+        Set<BlockPos> tree = new LinkedHashSet<>();
+        Deque<BlockPos> open = new ArrayDeque<>(List.of(start));
+        boolean leaves = false;
+        while (!open.isEmpty() && tree.size() < 500) {
+            BlockPos pos = open.poll();
+            BlockState s = level().getBlockState(pos);
+            boolean log = s.is(BlockTags.LOGS);
+            boolean leaf = s.is(BlockTags.LEAVES) && nature(pos);
+            if ((!log && !leaf) || !tree.add(pos)) continue;
+            leaves |= leaf;
+            if (log) {
+                for (BlockPos n : BlockPos.betweenClosed(pos.offset(-1, -1, -1), pos.offset(1, 1, 1))) open.add(n.immutable());
+            } else if (pos.distSqr(start) < 100) {
+                for (Direction d : Direction.values()) open.add(pos.relative(d));
+            }
+        }
+        if (leaves) out.addAll(tree);
+    }
+
+    private void clearSite(ServerPlayer p) {
+        ServerLevel level = (ServerLevel) level();
+        if (spots.isEmpty()) {
+            int minX = Integer.MAX_VALUE, minY = minX, minZ = minX, maxX = Integer.MIN_VALUE, maxY = maxX, maxZ = maxX;
+            for (Builds.Part part : site) {
+                BlockPos b = part.pos();
+                minX = Math.min(minX, b.getX());
+                maxX = Math.max(maxX, b.getX());
+                minY = Math.min(minY, b.getY());
+                maxY = Math.max(maxY, b.getY());
+                minZ = Math.min(minZ, b.getZ());
+                maxZ = Math.max(maxZ, b.getZ());
+            }
+            Set<BlockPos> found = new LinkedHashSet<>();
+            for (int y = maxY + 3; y > minY; y--) {
+                for (int x = minX - 2; x <= maxX + 2; x++) {
+                    for (int z = minZ - 2; z <= maxZ + 2; z++) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        if (level.getBlockState(pos).is(BlockTags.LOGS)) addTree(pos, found);
+                        else if (nature(pos)) found.add(pos);
+                    }
+                }
+            }
+            spots.addAll(found);
+            if (spots.isEmpty()) {
+                cleared = true;
+                return;
+            }
+            AiCompanion.say(p, "ok", "Расчищаю площадку!");
+        }
+        action = 1;
+        if (tickCount % 4 == 0) swing(InteractionHand.MAIN_HAND);
+        for (int i = 0; i < 6 && !spots.isEmpty(); i++) {
+            BlockPos pos = spots.poll();
+            BlockState state = level.getBlockState(pos);
+            if (state.isAir()) continue;
+            if (state.is(BlockTags.LOGS) || state.is(Tags.Blocks.ORES)) {
+                for (ItemStack drop : Block.getDrops(state, level, pos, null, this, new ItemStack(Items.IRON_PICKAXE)))
+                    store(drop);
+            }
+            getLookControl().setLookAt(Vec3.atCenterOf(pos));
+            level.destroyBlock(pos, false, this);
+        }
+        if (spots.isEmpty()) cleared = true;
+    }
+
+    // не копает вплотную к постройкам игрока
+    private boolean nearHouse(BlockPos pos) {
+        for (BlockPos n : BlockPos.betweenClosed(pos.offset(-2, -1, -2), pos.offset(2, 2, 2))) {
+            BlockState s = level().getBlockState(n);
+            if (s.is(BlockTags.PLANKS) || s.is(BlockTags.DOORS) || s.is(BlockTags.STAIRS) || s.is(Blocks.GLASS_PANE)
+                    || s.is(Blocks.COBBLESTONE) && task.arg().contains("dirt")) return true;
+        }
+        return false;
+    }
+
     // перед стройкой добывает и крафтит всё, чего не хватает
     private boolean supply() {
         ServerLevel level = (ServerLevel) level();
@@ -795,6 +893,10 @@ public class Companion extends PathfinderMob {
     private void build(ServerPlayer p) {
         ServerLevel level = (ServerLevel) level();
         boolean free = p.isCreative();
+        if (!cleared) {
+            clearSite(p);
+            return;
+        }
         if (!prepared) {
             prepared = true;
             if (!free && !supplied) {
@@ -881,7 +983,34 @@ public class Companion extends PathfinderMob {
         else if (arg.startsWith("give:") || arg.startsWith("equip:") || arg.startsWith("place:")) useItem(p, arg);
         else if (arg.equals("torches") || arg.equals("plant")) visit(p, arg.equals("torches"));
         else if (arg.equals("store")) unload(p);
+        else if (arg.startsWith("break:")) smash(p, arg.substring(6));
         else finish(p, "");
+    }
+
+    // "сломай верстак" или блок, на который смотрит игрок
+    private void smash(ServerPlayer p, String what) {
+        if (target == null) {
+            if (what.equals("look")) {
+                if (p.pick(8, 0, false) instanceof BlockHitResult hit && !level().getBlockState(hit.getBlockPos()).isAir())
+                    target = hit.getBlockPos();
+            } else {
+                Set<String> ids = Set.of(what.split(","));
+                target = BlockPos.findClosestMatch(p.blockPosition(), 10, 5, pos -> !level().getBlockState(pos).isAir()
+                        && ids.contains(BuiltInRegistries.ITEM.getKey(level().getBlockState(pos).getBlock().asItem()).toString()))
+                        .map(BlockPos::immutable).orElse(null);
+            }
+            if (target == null || level().getBlockState(target).getDestroySpeed(level(), target) < 0) {
+                finish(p, "Не вижу такого рядом.");
+                return;
+            }
+        }
+        if (getEyePosition().distanceTo(Vec3.atCenterOf(target)) > 4.5 && ++timer < 160) {
+            if (tickCount % 10 == 0) getNavigation().moveTo(target.getX() + 0.5, target.getY(), target.getZ() + 0.5, 1.2);
+            return;
+        }
+        int result = breakStep(target);
+        if (result == -1) level().destroyBlock(target, true, this);
+        if (result != 0) finish(p, "Сломала!");
     }
 
     // "дай", "возьми", "поставь": первый подходящий предмет из списка
@@ -927,7 +1056,9 @@ public class Companion extends PathfinderMob {
             return;
         }
         if (found instanceof BlockItem blockItem) {
-            BlockPos front = p.blockPosition().relative(p.getDirection(), 2);
+            BlockPos front = p.pick(6, 0, false) instanceof BlockHitResult hit
+                    && !level().getBlockState(hit.getBlockPos()).isAir()
+                    ? hit.getBlockPos().relative(hit.getDirection()) : p.blockPosition().relative(p.getDirection(), 2);
             BlockPos pos = BlockPos.findClosestMatch(front, 3, 2, at -> !at.equals(p.blockPosition())
                     && !at.equals(blockPosition()) && level().getBlockState(at).canBeReplaced() && solid(at.below())).orElse(null);
             if (pos != null) {

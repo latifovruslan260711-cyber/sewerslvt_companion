@@ -29,7 +29,7 @@ record Task(int id, Kind kind, int category, String title, String icon, String a
             Отдай всё;chest;give;отдай все|отдай вещи|выкинь все
             Собрать вещи;hopper;collect;собери вещи|подбери|собери лут
             Достроить;brick;resume;дострой|продолжи строить
-            Подойди;ender_pearl;come;подойди|приди|иди сюда|телепорт
+            Подойди;ender_pearl;come;подойди|приди|сюда|телепорт|вылезай|выбирайся
             Прыгни;slime_ball;jump;прыгни|попрыгай
             Танцуй;jukebox;dance;танцуй|потанцуй|станцуй
             Поешь;bread;eat;поешь|покушай|перекуси
@@ -209,7 +209,7 @@ record Task(int id, Kind kind, int category, String title, String icon, String a
     // 2 балла за букву при точном начале слова, 1 при опечатке
     static int like(String word, String stem) {
         if (word.startsWith(stem)) return stem.length() * 2;
-        if (stem.length() < 5 || word.length() < stem.length() - 1) return 0;
+        if (stem.length() < 5 || word.length() < stem.length() - 1 || word.charAt(0) != stem.charAt(0)) return 0;
         String head = word.substring(0, Math.min(word.length(), stem.length()));
         return distance(head, stem) <= (stem.length() >= 8 ? 2 : 1) ? stem.length() : 0;
     }

@@ -22,8 +22,18 @@ class Builds {
 
     static final Design[] DESIGNS = {
             new Design("cozy", "Уютный домик", "oak_door", "дом|домик", true),
+            new Design("villa", "Вилла с пристройкой", "painting", "вилл|коттедж|пристройк", true),
+            new Design("manor", "Особняк", "diamond", "особняк", true),
+            new Design("japan", "Японский дом", "cherry_sapling", "японск", true),
+            new Design("pagoda", "Пагода", "bell", "пагод", true),
+            new Design("castle", "Замок", "iron_bars", "замок|замк", true),
+            new Design("barn", "Амбар", "hay_block", "амбар|сарай", true),
+            new Design("modern", "Современный", "glass", "современ|модерн", true),
+            new Design("light", "Маяк", "lantern", "маяк", true),
+            new Design("chapel", "Часовня", "golden_apple", "часовн|церк", true),
+            new Design("stilts", "Дом на сваях", "bamboo", "свая|сваях|на дереве", true),
             new Design("family", "Семейный дом", "red_bed", "семейн", true),
-            new Design("big", "Большой дом", "bookshelf", "больш дом|особняк", true),
+            new Design("big", "Большой дом", "bookshelf", "больш дом", true),
             new Design("two", "Двухэтажный", "ladder", "двухэтаж|этаж", true),
             new Design("hut", "Хижина", "campfire", "хижин|будк", true),
             new Design("long", "Длинный дом", "chest", "длинн дом", true),
@@ -58,6 +68,7 @@ class Builds {
 
     private final Map<BlockPos, BlockState> map = new LinkedHashMap<>();
     private final BlockPos origin;
+    private int shiftX, shiftZ;
     private final Direction forward, right;
     private final Palette p;
 
@@ -69,7 +80,7 @@ class Builds {
     }
 
     private void set(int x, int y, int z, BlockState state) {
-        map.put(origin.relative(forward, z).relative(right, x).above(y), state);
+        map.put(origin.relative(forward, z + shiftZ).relative(right, x + shiftX).above(y), state);
     }
 
     private void set(int x, int y, int z, Block block) {
@@ -85,21 +96,39 @@ class Builds {
         set(x, 1, z, facing(door, forward).setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER));
     }
 
-    private void house(int w, int depth, int height) {
-        int hw = w / 2;
+    private BlockState beam(Direction along) {
+        BlockState log = p.frame().defaultBlockState();
+        return log.hasProperty(BlockStateProperties.AXIS)
+                ? log.setValue(BlockStateProperties.AXIS, along.getAxis()) : log;
+    }
+
+    private void walls(int hw, int depth, int height) {
         for (int x = -hw; x <= hw; x++) {
             for (int z = 0; z < depth; z++) {
                 set(x, -1, z, p.floor());
                 boolean sideX = Math.abs(x) == hw, sideZ = z == 0 || z == depth - 1;
                 for (int y = 0; y < height; y++) {
-                    boolean window = y % 4 == 1 && (sideX ? z % 3 == 2 : Math.abs(x) == Math.max(1, hw - 1));
+                    boolean row = y % 4 == 1 || (height % 4 == 0 && y % 4 == 2);
+                    boolean window = row && (sideX ? z % 4 == 2 || z % 4 == 3 : Math.abs(x) == Math.max(1, hw - 1));
                     if (sideX && sideZ) set(x, y, z, p.frame());
+                    else if (y == height - 1 && (sideX || sideZ)) set(x, y, z, beam(sideX ? forward : right));
                     else if (sideX || sideZ) set(x, y, z, window ? Blocks.GLASS_PANE : y == 0 ? p.base() : p.wall());
                     else set(x, y, z, Blocks.AIR);
                 }
             }
         }
-        // двускатная крыша со свесом
+        // каменный фундамент вокруг дома
+        for (int x = -hw - 1; x <= hw + 1; x++) {
+            set(x, -1, -1, p.base());
+            set(x, -1, depth, p.base());
+        }
+        for (int z = 0; z < depth; z++) {
+            set(-hw - 1, -1, z, p.base());
+            set(hw + 1, -1, z, p.base());
+        }
+    }
+
+    private void roof(int hw, int depth, int height) {
         for (int i = 0; i <= hw + 1; i++) {
             int left = -hw - 1 + i, far = hw + 1 - i, y = height - 1 + i;
             for (int z = -1; z <= depth; z++) {
@@ -111,21 +140,233 @@ class Builds {
                 }
             }
             for (int x = left + 1; x < far; x++) {
-                set(x, y, 0, p.wall());
+                set(x, y, 0, x == 0 && i == 2 ? Blocks.GLASS_PANE : p.wall());
                 set(x, y, depth - 1, p.wall());
             }
         }
-        door(0, 0, p.door());
-        // обстановка: кровать, верстак, печь, сундук, свет
+    }
+
+    private void porch() {
+        for (int x = -2; x <= 2; x++) {
+            set(x, -1, -1, p.floor());
+            set(x, -1, -2, p.floor());
+            set(x, 2, -1, p.slab());
+            set(x, 2, -2, p.slab());
+        }
+        for (int x = -2; x <= 2; x += 4) {
+            set(x, 0, -2, p.fence());
+            set(x, 1, -2, p.fence());
+            set(x, 3, -2, Blocks.TORCH);
+        }
+    }
+
+    private void furniture(int hw, int depth) {
         set(-hw + 1, 0, depth - 3, facing(Blocks.RED_BED, forward));
         set(-hw + 1, 0, depth - 2, facing(Blocks.RED_BED, forward).setValue(BlockStateProperties.BED_PART, BedPart.HEAD));
         set(hw - 1, 0, depth - 2, Blocks.CRAFTING_TABLE);
         set(hw - 1, 0, depth - 3, facing(Blocks.FURNACE, right.getOpposite()));
-        if (depth > 6) set(hw - 1, 0, depth - 4, facing(Blocks.CHEST, right.getOpposite()));
-        set(-hw + 1, 0, 1, Blocks.TORCH);
+        if (depth > 6) {
+            set(hw - 1, 0, depth - 4, facing(Blocks.CHEST, right.getOpposite()));
+            set(-hw + 1, 0, 1, p.fence());
+            set(-hw + 1, 1, 1, Blocks.TORCH);
+        } else {
+            set(-hw + 1, 0, 1, Blocks.TORCH);
+        }
         set(hw - 1, 0, 1, Blocks.TORCH);
-        set(-1, 0, -1, Blocks.TORCH);
-        set(1, 0, -1, Blocks.TORCH);
+    }
+
+    private void house(int w, int depth, int height) {
+        int hw = w / 2;
+        walls(hw, depth, height);
+        roof(hw, depth, height);
+        if (hw >= 3) {
+            porch();
+            // дымоход над печью
+            for (int y = 0; y <= height + 2; y++) set(hw, y, depth - 3, Blocks.COBBLESTONE);
+        }
+        door(0, 0, p.door());
+        furniture(hw, depth);
+    }
+
+    // ярус пагоды: стены и широкая плоская крыша
+    private void tier(int hw, int base, int walls) {
+        int depth = hw * 2 + 1, z0 = 4 - hw;
+        for (int x = -hw; x <= hw; x++) {
+            for (int z = z0; z < z0 + depth; z++) {
+                boolean sideX = Math.abs(x) == hw, sideZ = z == z0 || z == z0 + depth - 1;
+                for (int y = base; y < base + walls; y++) {
+                    if (sideX && sideZ) set(x, y, z, p.frame());
+                    else if (sideX || sideZ) set(x, y, z, y == base + 1 && (x + z) % 2 == 0 ? Blocks.GLASS_PANE : p.wall());
+                    else set(x, y, z, Blocks.AIR);
+                }
+            }
+        }
+        int top = base + walls;
+        for (int x = -hw - 2; x <= hw + 2; x++) {
+            for (int z = z0 - 2; z < z0 + depth + 2; z++) {
+                boolean rim = Math.abs(x) == hw + 2 || z == z0 - 2 || z == z0 + depth + 1;
+                boolean corner = Math.abs(x) == hw + 2 && (z == z0 - 2 || z == z0 + depth + 1);
+                set(x, top, z, rim ? p.slab().defaultBlockState() : p.floor().defaultBlockState());
+                if (corner) set(x, top + 1, z, Blocks.TORCH);
+            }
+        }
+    }
+
+    private void extra(String key) {
+        switch (key) {
+            case "villa" -> {
+                house(9, 9, 4);
+                shiftX = 6;
+                walls(2, 7, 3);
+                roof(2, 7, 3);
+                shiftX = 0;
+                set(4, 0, 3, Blocks.AIR);
+                set(4, 1, 3, Blocks.AIR);
+                set(6, 0, 5, Blocks.BOOKSHELF);
+                set(7, 0, 5, Blocks.BOOKSHELF);
+            }
+            case "manor" -> {
+                house(13, 11, 8);
+                for (int x = -5; x <= 5; x++) for (int z = 1; z <= 9; z++) set(x, 3, z, p.floor());
+                for (int y = 0; y <= 3; y++) set(0, y, 9, facing(Blocks.LADDER, forward.getOpposite()));
+                for (int x = -4; x <= 4; x += 2) set(x, 4, 9, Blocks.BOOKSHELF);
+                set(-5, 4, 1, Blocks.TORCH);
+                set(5, 4, 1, Blocks.TORCH);
+            }
+            case "japan" -> {
+                for (int x = -6; x <= 6; x++) for (int z = -2; z <= 10; z++) set(x, -1, z, p.base());
+                tier(4, 0, 3);
+                door(0, 0, p.door());
+                set(-3, 0, 6, facing(Blocks.RED_BED, forward));
+                set(-3, 0, 7, facing(Blocks.RED_BED, forward).setValue(BlockStateProperties.BED_PART, BedPart.HEAD));
+                set(3, 0, 7, Blocks.CRAFTING_TABLE);
+                set(3, 0, 1, Blocks.TORCH);
+            }
+            case "pagoda" -> {
+                tier(4, 0, 4);
+                tier(3, 5, 3);
+                tier(2, 9, 3);
+                set(0, 13, 4, p.fence());
+                set(0, 14, 4, Blocks.TORCH);
+                door(0, 0, p.door());
+                for (int y = 0; y <= 11; y++) set(0, y, 5, facing(Blocks.LADDER, forward.getOpposite()));
+                for (int y = 0; y <= 11; y++) set(0, y, 6, p.frame());
+            }
+            case "castle" -> {
+                for (int x = -8; x <= 8; x++) {
+                    for (int z = 0; z <= 16; z++) {
+                        boolean edge = Math.abs(x) == 8 || z == 0 || z == 16;
+                        set(x, -1, z, p.base());
+                        for (int y = 0; y < 6; y++) set(x, y, z, edge && y < 5 ? (y < 2 ? p.base() : p.wall()).defaultBlockState()
+                                : Blocks.AIR.defaultBlockState());
+                        if (edge && (x + z) % 2 == 0) set(x, 5, z, p.base());
+                    }
+                }
+                for (int cx = -8; cx <= 8; cx += 16) {
+                    for (int cz = 0; cz <= 16; cz += 16) {
+                        for (int x = -2; x <= 2; x++) {
+                            for (int z = -2; z <= 2; z++) {
+                                boolean edge = Math.abs(x) == 2 || Math.abs(z) == 2;
+                                boolean corner = Math.abs(x) == 2 && Math.abs(z) == 2;
+                                for (int y = 0; y < 9; y++) {
+                                    if (corner) set(cx + x, y, cz + z, p.frame());
+                                    else if (edge) set(cx + x, y, cz + z, y == 6 && (x == 0 || z == 0) ? Blocks.GLASS_PANE : p.base());
+                                }
+                                set(cx + x, 9, cz + z, p.floor());
+                                if (edge && (x + z) % 2 == 0) set(cx + x, 10, cz + z, p.base());
+                            }
+                        }
+                        set(cx, 10, cz, Blocks.TORCH);
+                    }
+                }
+                for (int x = -1; x <= 1; x++) for (int y = 0; y < 3; y++) set(x, y, 0, Blocks.AIR);
+                set(-2, 3, -1, Blocks.AIR);
+                set(-3, 0, -1, Blocks.TORCH);
+                set(3, 0, -1, Blocks.TORCH);
+            }
+            case "barn" -> {
+                walls(4, 11, 5);
+                roof(4, 11, 5);
+                for (int x = -1; x <= 1; x++) for (int y = 0; y < 3; y++) set(x, y, 0, Blocks.AIR);
+                for (int x = -3; x <= 3; x += 6) {
+                    for (int z = 2; z <= 8; z++) set(x, 0, z, p.fence());
+                    set(x, 1, 5, Blocks.TORCH);
+                }
+                set(-2, 2, -1, Blocks.TORCH);
+                set(2, 2, -1, Blocks.TORCH);
+            }
+            case "modern" -> {
+                walls(5, 9, 4);
+                for (int x = -3; x <= 3; x++) if (x != 0) for (int y = 0; y < 3; y++) set(x, y, 0, Blocks.GLASS_PANE);
+                for (int x = -6; x <= 6; x++) for (int z = -2; z <= 9; z++) set(x, 4, z, p.slab());
+                for (int x = -5; x <= 1; x++) {
+                    for (int z = 3; z < 9; z++) {
+                        boolean edge = x == -5 || x == 1 || z == 3 || z == 8;
+                        for (int y = 4; y < 7; y++) if (edge) set(x, y, z, y == 5 ? Blocks.GLASS_PANE : p.wall());
+                        set(x, 7, z, p.slab());
+                    }
+                }
+                door(0, 0, p.door());
+                furniture(5, 9);
+            }
+            case "light" -> {
+                for (int x = -3; x <= 3; x++) {
+                    for (int z = 0; z <= 6; z++) {
+                        int d = Math.abs(x) + Math.abs(z - 3);
+                        boolean edge = (Math.abs(x) == 3 || Math.abs(z - 3) == 3 || d == 4) && d <= 4;
+                        if (d <= 4) set(x, -1, z, p.base());
+                        for (int y = 0; y < 16; y++) if (edge) set(x, y, z, (y / 3) % 2 == 0 ? p.base() : p.wall());
+                        if (d <= 4) set(x, 16, z, p.floor());
+                        if (edge) for (int y = 17; y < 20; y++) set(x, y, z, Blocks.GLASS);
+                        if (d <= 4) set(x, 20, z, p.slab());
+                    }
+                }
+                for (int x = -1; x <= 1; x++) for (int z = 2; z <= 4; z++) set(x, 17, z, Blocks.TORCH);
+                for (int y = 0; y <= 16; y++) set(0, y, 5, facing(Blocks.LADDER, forward.getOpposite()));
+                door(0, 0, p.door());
+            }
+            case "chapel" -> {
+                walls(3, 13, 5);
+                roof(3, 13, 5);
+                for (int x = -1; x <= 1; x++) {
+                    for (int z = 0; z <= 2; z++) {
+                        for (int y = 5; y < 12; y++) if (x != 0 || z != 1) set(x, y, z, y == 10 ? Blocks.GLASS_PANE : p.wall());
+                        set(x, 12, z, p.slab());
+                    }
+                }
+                set(0, 12, 1, p.frame());
+                set(0, 13, 1, p.frame());
+                set(0, 14, 1, Blocks.TORCH);
+                door(0, 0, p.door());
+                for (int z = 3; z <= 9; z += 2) for (int x = -2; x <= 2; x++) if (x != 0) set(x, 0, z, facing(p.roof(), forward.getOpposite()));
+                set(-1, 0, 11, Blocks.TORCH);
+                set(1, 0, 11, Blocks.TORCH);
+            }
+            case "stilts" -> {
+                for (int x = -3; x <= 3; x += 6) for (int z = 0; z <= 6; z += 6) for (int y = 0; y < 5; y++) set(x, y, z, p.frame());
+                shiftZ = 0;
+                for (int x = -4; x <= 4; x++) for (int z = -1; z <= 7; z++) set(x, 4, z, p.floor());
+                for (int x = -3; x <= 3; x++) {
+                    for (int z = 0; z <= 6; z++) {
+                        boolean sideX = Math.abs(x) == 3, sideZ = z == 0 || z == 6;
+                        for (int y = 5; y < 8; y++) {
+                            if (sideX && sideZ) set(x, y, z, p.frame());
+                            else if (sideX || sideZ) set(x, y, z, y == 6 && (x + z) % 2 == 0 ? Blocks.GLASS_PANE : p.wall());
+                        }
+                        set(x, 8, z, p.slab());
+                    }
+                }
+                set(0, 5, 0, facing(p.door(), forward));
+                set(0, 6, 0, facing(p.door(), forward).setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER));
+                for (int y = 0; y < 5; y++) {
+                    set(0, y, -1, p.frame());
+                    set(0, y, -2, facing(Blocks.LADDER, forward.getOpposite()));
+                }
+                set(2, 5, 5, Blocks.CRAFTING_TABLE);
+                set(-2, 5, 5, Blocks.TORCH);
+            }
+            default -> {}
+        }
     }
 
     private void tower(int w, int height, Block window) {
@@ -254,7 +495,7 @@ class Builds {
                 }
                 b.set(0, 0, 0, Blocks.FIRE);
             }
-            default -> {}
+            default -> b.extra(f[0]);
         }
         List<Part> list = new ArrayList<>();
         b.map.forEach((pos, state) -> list.add(new Part(pos, state)));

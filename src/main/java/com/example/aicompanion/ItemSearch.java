@@ -20,7 +20,7 @@ class ItemSearch {
     private static final Pattern SKIP = Pattern.compile("(скрафт|крафт|сдела|созда|смастер|дай|скинь|выкин|выброс|отдай|"
             + "подай|принес|притащ|постав|положи|установи|возьми|экипир|надень|держи|мне|пожалуйста|как|рецепт|"
             + "свой|свои|штук|быстр|можешь|плиз|все$|всю|рядом|сюда|тут|нужен|нужна|нужно|нужны|надо|хочу|сколько|есть|"
-            + "накрафт|изготов|сваргань|гони|кинь|одолжи|тебя|стак|пару|несколько|много).*|\\d+|я|а|и|в|на|из|у|ли|руке?");
+            + "слома|разби|разруш|убери|забери|снеси|себе|накрафт|изготов|сваргань|гони|кинь|одолжи|тебя|стак|пару|несколько|много).*|\\d+|я|а|и|в|на|из|у|ли|руке?");
 
     static String id(ItemStack stack) {
         return BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
@@ -103,6 +103,20 @@ class ItemSearch {
             }
         } else return false;
         return true;
+    }
+
+    // состав рецепта на верстаке, пусто если его нет
+    static String ingredients(Item item) {
+        var level = Minecraft.getInstance().level;
+        for (var holder : level.getRecipeManager().getAllRecipesFor(RecipeType.CRAFTING)) {
+            if (!holder.value().getResultItem(level.registryAccess()).is(item)) continue;
+            Map<String, Integer> need = new LinkedHashMap<>();
+            for (Ingredient in : holder.value().getIngredients()) {
+                if (!in.isEmpty()) need.merge(in.getItems()[0].getHoverName().getString(), 1, Integer::sum);
+            }
+            return need.entrySet().stream().map(e -> e.getKey() + " x" + e.getValue()).collect(Collectors.joining(", "));
+        }
+        return "";
     }
 
     private static void recipe(String id) {

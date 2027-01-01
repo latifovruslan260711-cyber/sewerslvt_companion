@@ -32,12 +32,27 @@ class Music {
     private static List<Track> queue = List.of();
     private static boolean started;
 
+    // zip-архивы, положенные прямо в папку музыки, распаковываются сами
+    private static void unpack() {
+        try (Stream<Path> files = Files.list(DIR)) {
+            for (Path zip : files.filter(f -> f.toString().toLowerCase().endsWith(".zip")).toList()) {
+                if (importFiles(List.of(zip), null) > 0) Files.move(zip, Path.of(zip + ".done"), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    static void refresh() {
+        if (Files.isDirectory(DIR)) unpack();
+        scan();
+    }
+
     static void scan() {
         tracks.clear();
         try {
             for (String album : ALBUMS) Files.createDirectories(DIR.resolve(album));
             try (Stream<Path> files = Files.walk(DIR, 3)) {
-                files.filter(f -> f.getFileName().toString().toLowerCase().endsWith(".ogg")).sorted().forEach(f -> {
+                files.filter(f -> f.getFileName().toString().toLowerCase().matches(".*\\.(ogg|mp3)")).sorted().forEach(f -> {
                     String name = f.getFileName().toString();
                     String album = f.getParent().equals(DIR) ? "Разное" : f.getParent().getFileName().toString();
                     tracks.add(new Track(name.substring(0, name.length() - 4), album, f));
@@ -94,7 +109,7 @@ class Music {
         for (Path path : paths) {
             String name = path.getFileName().toString(), lower = name.toLowerCase();
             try {
-                if (lower.endsWith(".ogg")) {
+                if (lower.endsWith(".ogg") || lower.endsWith(".mp3")) {
                     Path dir = openAlbum == null || openAlbum.equals("Разное") ? DIR : DIR.resolve(openAlbum);
                     Files.copy(path, dir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
                     added++;
@@ -107,9 +122,11 @@ class Music {
                         for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                             String file = e.getName().substring(e.getName().lastIndexOf('/') + 1);
                             String f = file.toLowerCase();
-                            if (e.isDirectory() || !(f.endsWith(".ogg") || f.matches("cover\\.(png|jpe?g)"))) continue;
+                            boolean song = f.endsWith(".ogg") || f.endsWith(".mp3"), image = f.matches(".*\\.(png|jpe?g)");
+                            if (e.isDirectory() || !(song || image)) continue;
+                            if (image) file = "cover" + f.substring(f.lastIndexOf('.'));
                             Files.copy(zip, dir.resolve(file), StandardCopyOption.REPLACE_EXISTING);
-                            if (f.endsWith(".ogg")) added++;
+                            if (song) added++;
                         }
                     }
                 }

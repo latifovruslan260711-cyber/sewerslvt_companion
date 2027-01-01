@@ -11,14 +11,16 @@ pipx install edge-tts==7.4.2
 pipx install gTTS==2.5.4
 
 edge() {
-  timeout 30 edge-tts --voice ru-RU-SvetlanaNeural --pitch=+30Hz --rate=+4% --text "$1" --write-media /tmp/v.mp3 </dev/null 2>/tmp/err.txt
+  timeout 15 edge-tts --voice ru-RU-SvetlanaNeural --pitch=+30Hz --rate=+4% --text "$1" --write-media /tmp/v.mp3 </dev/null 2>/tmp/err.txt
 }
 google() {
-  timeout 30 gtts-cli "$1" -l ru -o /tmp/v.mp3 </dev/null 2>/tmp/err.txt
+  timeout 15 gtts-cli "$1" -l ru -o /tmp/v.mp3 </dev/null 2>/tmp/err.txt
 }
 
 engine=edge
-if ! edge "Привет"; then
+start=$SECONDS
+# если нейроголос отвечает медленно, берём быстрый запасной
+if ! edge "Привет" || [ $((SECONDS - start)) -gt 8 ]; then
   echo "::warning::Голос Microsoft не отвечает: $(tail -n 1 /tmp/err.txt)"
   engine=google
 fi
@@ -26,9 +28,9 @@ fi
 # одна фраза: номер строки и текст
 synth() {
   local mp3=/tmp/v$1.mp3 err=/tmp/err$1.txt filter=anull
-  if [ "$engine" = edge ] && timeout 30 edge-tts --voice ru-RU-SvetlanaNeural --pitch=+30Hz --rate=+4% --text "$2" --write-media "$mp3" </dev/null 2>"$err"; then
+  if [ "$engine" = edge ] && timeout 15 edge-tts --voice ru-RU-SvetlanaNeural --pitch=+30Hz --rate=+4% --text "$2" --write-media "$mp3" </dev/null 2>"$err"; then
     :
-  elif timeout 30 gtts-cli "$2" -l ru -o "$mp3" </dev/null 2>"$err"; then
+  elif timeout 15 gtts-cli "$2" -l ru -o "$mp3" </dev/null 2>"$err"; then
     filter=aresample=24000,asetrate=26900,aresample=24000
   else
     echo "::warning::Не озвучено: $2 ($(tail -n 1 "$err"))"
@@ -41,7 +43,7 @@ i=0
 while IFS= read -r line; do
   synth "$i" "$line" &
   i=$((i+1))
-  if [ $((i % 6)) -eq 0 ]; then wait; fi
+  if [ $((i % 12)) -eq 0 ]; then wait; fi
 done < "$src"
 wait
 count=$(ls "$out" | wc -l)

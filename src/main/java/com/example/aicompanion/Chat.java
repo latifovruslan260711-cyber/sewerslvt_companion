@@ -92,6 +92,10 @@ class Chat {
             return;
         }
         String simple = simplify(text);
+        if (has(simple, "открой (свое )?(меню|инвентарь)|покажи меню")) {
+            AiCompanion.open(p);
+            return;
+        }
         if (has(simple, "запомни (это )?место|запомни дом|тут (мой )?дом|здесь (мой )?дом")) {
             c.rememberHome(p);
             return;
@@ -137,6 +141,32 @@ class Chat {
         int one = Math.max(1, asked);
         // вопросы не считаются приказами
         if (has(part, "где|как |что|кто|сколько|почему|зачем|когда") && !has(part, "сделай|построй|добудь|скрафти|дай|сруби")) return;
+        boolean making = has(part, "сделай|скрафт|крафт|создай|смастери|нужн|надо|хочу");
+        boolean tools = part.contains("инструмент"), weapon = has(part, "оружи|вооружись");
+        if (weapon) {
+            steps.add(craftBest(null, "sword", new String[]{"diamond", "iron", "stone", "wooden"}));
+            return;
+        }
+        boolean armor = part.contains("брон") || part.contains("доспех");
+        if (making && (tools || armor) && !has(part, "надень|сними")) {
+            String tier = part.contains("дерев") ? "wooden" : part.contains("камен") ? "stone"
+                    : part.contains("желез") ? "iron" : part.contains("алмаз") ? "diamond" : null;
+            if (tools) {
+                for (String kind : new String[]{"pickaxe", "axe", "shovel", "sword"}) steps.add(craftBest(tier, kind,
+                        new String[]{"diamond", "iron", "stone", "wooden"}));
+            }
+            if (armor) {
+                for (String kind : new String[]{"helmet", "chestplate", "leggings", "boots"}) steps.add(craftBest(
+                        "wooden".equals(tier) || "stone".equals(tier) ? null : tier, kind,
+                        new String[]{"diamond", "iron", "leather"}));
+            }
+            return;
+        }
+        if (has(part, "сломай|разбей|разрушь|убери|забери|снеси|выломай") && !part.contains("сундук") && !has(part, "брон")) {
+            String what = ids.isEmpty() ? "look" : ids;
+            steps.add(new Companion.Step(new Task(-1, Task.Kind.CMD, 0, "Ломаю", "iron_pickaxe", "break:" + what, ""), 1));
+            return;
+        }
         if (has(part, "постро|построй|строй|сделай|возведи")) {
             Task build = Builds.parse(part);
             if (build != null) {
@@ -180,6 +210,12 @@ class Chat {
         }
     }
 
+    private static Companion.Step craftBest(String tier, String kind, String[] tiers) {
+        StringJoiner ids = new StringJoiner(",");
+        for (String t : tier == null ? tiers : new String[]{tier}) ids.add("minecraft:" + t + "_" + kind);
+        return new Companion.Step(Task.craft(ids.toString(), 5), 1);
+    }
+
     private static boolean talk(ServerPlayer p, Companion c, String text) {
         String[] words = text.split(" ");
         Intent best = null;
@@ -193,11 +229,11 @@ class Chat {
                     if (Arrays.asList(words).contains(phrase)) value = Math.max(value, phrase.length() * 2);
                 } else {
                     int score = Task.score(words, phrase);
-                    if (stems.length > 1) score += stems.length * 2;
+                    if (score > 0 && stems.length > 1) score += stems.length * 2;
                     value = Math.max(value, score);
                 }
             }
-            if (value > top) {
+            if (value >= 4 && value > top) {
                 top = value;
                 best = intent;
             }

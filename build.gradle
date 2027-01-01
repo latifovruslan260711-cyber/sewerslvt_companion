@@ -2,7 +2,7 @@ plugins {
     id 'java-library'
     id 'net.neoforged.moddev' version '2.0.148'
 }
-version = '4.0.0'
+version = '5.0.0'
 base { archivesName = 'sewerslvt_companion' }
 java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
 neoForge {
@@ -10,3 +10,14 @@ neoForge {
     mods { aicompanion { sourceSet sourceSets.main } }
 }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+// декодер mp3 упаковывается прямо в jar мода
+repositories { mavenCentral() }
+configurations { shade }
+dependencies {
+    shade 'javazoom:jlayer:1.0.1'
+    implementation 'javazoom:jlayer:1.0.1'
+}
+tasks.named('jar') {
+    from({ configurations.shade.collect { zipTree(it) } }) { exclude 'META-INF/**' }
+}
