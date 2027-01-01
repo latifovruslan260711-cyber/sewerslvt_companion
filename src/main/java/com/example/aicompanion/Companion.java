@@ -812,49 +812,70 @@ public class Companion extends PathfinderMob {
         if (leaves) out.addAll(tree);
     }
 
+    // что мешает стройке: только сам участок (с краем в 1 блок) и деревья на нём
+    private void survey() {
+        int minX = Integer.MAX_VALUE, minY = minX, minZ = minX, maxX = Integer.MIN_VALUE, maxY = maxX, maxZ = maxX;
+        for (Builds.Part part : site) {
+            BlockPos b = part.pos();
+            minX = Math.min(minX, b.getX());
+            maxX = Math.max(maxX, b.getX());
+            minY = Math.min(minY, b.getY());
+            maxY = Math.max(maxY, b.getY());
+            minZ = Math.min(minZ, b.getZ());
+            maxZ = Math.max(maxZ, b.getZ());
+        }
+        Set<BlockPos> found = new LinkedHashSet<>();
+        for (int y = maxY + 1; y > minY; y--) {
+            for (int x = minX - 1; x <= maxX + 1; x++) {
+                for (int z = minZ - 1; z <= maxZ + 1; z++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    if (level().getBlockState(pos).is(BlockTags.LOGS)) addTree(pos, found);
+                    else if (nature(pos)) found.add(pos);
+                }
+            }
+        }
+        // сверху вниз
+        found.stream().sorted(Comparator.comparingInt((BlockPos b) -> -b.getY())).forEach(spots::add);
+    }
+
+    // ломает по одному блоку, как игрок
     private void clearSite(ServerPlayer p) {
         ServerLevel level = (ServerLevel) level();
         if (spots.isEmpty()) {
-            int minX = Integer.MAX_VALUE, minY = minX, minZ = minX, maxX = Integer.MIN_VALUE, maxY = maxX, maxZ = maxX;
-            for (Builds.Part part : site) {
-                BlockPos b = part.pos();
-                minX = Math.min(minX, b.getX());
-                maxX = Math.max(maxX, b.getX());
-                minY = Math.min(minY, b.getY());
-                maxY = Math.max(maxY, b.getY());
-                minZ = Math.min(minZ, b.getZ());
-                maxZ = Math.max(maxZ, b.getZ());
-            }
-            Set<BlockPos> found = new LinkedHashSet<>();
-            for (int y = maxY + 3; y > minY; y--) {
-                for (int x = minX - 2; x <= maxX + 2; x++) {
-                    for (int z = minZ - 2; z <= maxZ + 2; z++) {
-                        BlockPos pos = new BlockPos(x, y, z);
-                        if (level.getBlockState(pos).is(BlockTags.LOGS)) addTree(pos, found);
-                        else if (nature(pos)) found.add(pos);
-                    }
-                }
-            }
-            spots.addAll(found);
+            survey();
             if (spots.isEmpty()) {
                 cleared = true;
                 return;
             }
             AiCompanion.say(p, "ok", "Расчищаю площадку!");
         }
-        action = 1;
-        if (tickCount % 4 == 0) swing(InteractionHand.MAIN_HAND);
-        for (int i = 0; i < 6 && !spots.isEmpty(); i++) {
-            BlockPos pos = spots.poll();
-            BlockState state = level.getBlockState(pos);
-            if (state.isAir()) continue;
-            if (state.is(BlockTags.LOGS) || state.is(Tags.Blocks.ORES)) {
-                for (ItemStack drop : Block.getDrops(state, level, pos, null, this, new ItemStack(Items.IRON_PICKAXE)))
-                    store(drop);
-            }
-            getLookControl().setLookAt(Vec3.atCenterOf(pos));
+        BlockPos pos = spots.peek();
+        while (pos != null && level.getBlockState(pos).isAir()) {
+            spots.poll();
+            pos = spots.peek();
+            timer = 0;
+        }
+        if (pos == null) {
+            cleared = true;
+            return;
+        }
+        if (getEyePosition().distanceTo(Vec3.atCenterOf(pos)) > 4.8 && timer < 80) {
+            timer++;
+            if (tickCount % 10 == 0) getNavigation().moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 1.2);
+            return;
+        }
+        getNavigation().stop();
+        int result = breakStep(pos);
+        if (result == 0) return;
+        if (result == -1) {
+            // без кирки камень ломается долго
+            action = 1;
+            if (tickCount % 5 == 0) swing(InteractionHand.MAIN_HAND);
+            if (++timer < 140) return;
             level.destroyBlock(pos, false, this);
         }
+        spots.poll();
+        timer = 0;
         if (spots.isEmpty()) cleared = true;
     }
 

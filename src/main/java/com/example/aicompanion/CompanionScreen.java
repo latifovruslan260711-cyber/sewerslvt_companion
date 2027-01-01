@@ -24,7 +24,7 @@ import java.util.List;
 public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
     private static final int CARD = 0xFF261540, HOVER = 0xFF5B3590, ON = 0xFF6F3FB0, ACCENT = 0xFFC77DFF,
             TEXT = 0xFFF3E8FF, DIM = 0xFFA78BC9;
-    private static final String[] TABS = {"Задачи", "Крафт", "Вещи", "Музыка", "О ней"};
+    private static final String[] TABS = {"Задачи", "Крафт", "Инвентарь", "Музыка", "О ней"};
     private static int tab = 0, category = 0, amount = 16;
     private static String album;
 
@@ -336,7 +336,7 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
             }
         } else {
             List<Music.Track> found = Music.tracks.stream().filter(t -> query.isEmpty() ? t.album().equals(album)
-                    : (t.title() + " " + t.album()).toLowerCase().contains(query)).toList();
+                    : (t.artist() + " " + t.title() + " " + t.album()).toLowerCase().contains(query)).toList();
             button(g, x + 90, y + 26, 282, 15, "< Все альбомы", false, mx, my, false, () -> {
                 album = null;
                 scroll = 0;
@@ -346,8 +346,11 @@ public class CompanionScreen extends AbstractContainerScreen<CompanionMenu> {
             if (!found.isEmpty()) cover(g, found.get(Math.min(scroll, found.size() - 1)).album(), x + 90, y + 44, 64);
             for (int i = scroll; i < Math.min(found.size(), scroll + 9); i++) {
                 Music.Track t = found.get(i);
-                button(g, x + 158, y + 43 + (i - scroll) * 16, 214, 15, t.title(), t.equals(Music.current), mx, my,
-                        false, () -> Music.play(t, found));
+                int row = y + 43 + (i - scroll) * 16;
+                button(g, x + 158, row, 214, 15, "", t.equals(Music.current), mx, my, false, () -> Music.play(t, found));
+                String artist = font.plainSubstrByWidth(t.artist(), 60);
+                g.drawString(font, font.plainSubstrByWidth(t.title(), 198 - font.width(artist)), x + 163, row + 4, TEXT);
+                g.drawString(font, artist, x + 368 - font.width(artist), row + 4, DIM);
             }
             if (found.isEmpty()) g.drawString(font, "Перетащи сюда .zip, .mp3 или .ogg", x + 92, y + 120, DIM);
         }

@@ -30,5 +30,7 @@ class Island {
         g.fill(x + 8, y + 22, x + 8 + (int) ((w - 16) * Math.min(1, pos / length)), y + 24, 0xFFC77DFF);
         String time = Music.audio.loading ? "загрузка..." : Music.time(pos) + " / " + Music.time(length);
         g.drawString(font, time, x + w - 8 - font.width(time), y + 25, 0xFFB9A3D6, false);
+        g.drawString(font, font.plainSubstrByWidth(Music.current.artist(), w - 24 - font.width(time)), x + 8, y + 25,
+                0xFFC77DFF, false);
     }
 }

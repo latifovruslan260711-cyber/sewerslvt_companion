@@ -10,10 +10,37 @@ import java.nio.file.StandardCopyOption;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 class Music {
-    record Track(String title, String album, Path file) {}
+    record Track(int number, String artist, String title, String album, Path file) {}
+
+    private static final Pattern NUMBERED = Pattern.compile("^(\\d{1,3})(?:\\s*[.)_-]\\s*|\\s+)(.+)$");
+
+    // "14. Автор - Песня" или "Автор - Альбом - 14 Песня" -> номер, автор и название отдельно
+    private static Track parse(String file, String album, Path path) {
+        String name = file.substring(0, file.length() - 4).replace('_', ' ').trim();
+        int number = 999;
+        var start = NUMBERED.matcher(name);
+        if (start.matches()) {
+            number = Integer.parseInt(start.group(1));
+            name = start.group(2);
+        }
+        String[] parts = name.split("\\s+[-–—]\\s+");
+        String artist = "Sewerslvt", title = name;
+        if (parts.length > 1) {
+            artist = parts[0];
+            var last = NUMBERED.matcher(parts[parts.length - 1]);
+            if (number == 999 && last.matches()) {
+                number = Integer.parseInt(last.group(1));
+                title = last.group(2);
+            } else {
+                title = String.join(" - ", Arrays.copyOfRange(parts, 1, parts.length));
+            }
+        }
+        return new Track(number, artist, title, album, path);
+    }
 
     static final Path DIR = FMLPaths.CONFIGDIR.get().resolve("sewerslvt").resolve("music");
     static final String[] ALBUMS = {
@@ -55,11 +82,13 @@ class Music {
                 files.filter(f -> f.getFileName().toString().toLowerCase().matches(".*\\.(ogg|mp3)")).sorted().forEach(f -> {
                     String name = f.getFileName().toString();
                     String album = f.getParent().equals(DIR) ? "Разное" : f.getParent().getFileName().toString();
-                    tracks.add(new Track(name.substring(0, name.length() - 4), album, f));
+                    tracks.add(parse(name, album, f));
                 });
             }
         } catch (IOException ignored) {
         }
+        // по альбомам, внутри альбома по номеру
+        tracks.sort(Comparator.comparing(Track::album).thenComparingInt(Track::number).thenComparing(Track::title));
     }
 
     static void play(Track track, List<Track> list) {
